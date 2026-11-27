@@ -58,20 +58,20 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="flex items-start gap-3 min-w-0">
             <MascotSlot state={mascotState} size={56} onCelebrateEnd={onCelebrateEnd} />
             <div className="space-y-2 min-w-0">
-            <div className="flex items-center gap-2 text-gold text-[10px] font-bold uppercase tracking-widest">
+            <div className="flex items-center gap-2 text-gold text-xs font-bold uppercase tracking-widest">
               <Target size={14} />
               MVP Home
             </div>
             <h2 className="text-2xl font-bold text-white">Today&apos;s Mission</h2>
-            <p className="text-sm text-white/40">Set one task. Start focus. Leave a quick review.</p>
+            <p className="text-sm text-white/50">Set one task. Start focus. Leave a quick review.</p>
             </div>
           </div>
 
           <div
-            className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-[10px] font-bold uppercase tracking-[0.25em] border ${
+            className={`inline-flex items-center gap-2 rounded-full px-3 py-2 text-xs font-bold uppercase tracking-[0.25em] border ${
               isPremium
                 ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/20'
-                : 'bg-white/5 text-white/45 border-white/10'
+                : 'bg-white/5 text-white/50 border-white/10'
             }`}
           >
             {isPremium ? <BadgePercent size={14} /> : <Lock size={14} />}
@@ -82,7 +82,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
         {!isPremium && showPremiumOffer && (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-gold text-[10px] font-bold uppercase tracking-widest">
+              <div className="flex items-center gap-2 text-gold text-xs font-bold uppercase tracking-widest">
                 <Lock size={12} />
                 Premium Preview
               </div>
@@ -98,14 +98,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
         )}
 
         <div className="space-y-3">
-          <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
+          <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
             Mission
           </label>
           <input
             value={mission}
             onChange={(e) => setMission(e.target.value)}
             placeholder="Example: Finish onboarding copy"
-            className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 px-4 text-white placeholder:text-white/20 focus:border-gold outline-none transition-all"
+            className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 px-4 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all"
           />
           <p role="status" className="text-xs text-white/60">{saveLabel(missionSaveStatus)}</p>
           <button
@@ -121,7 +121,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           <div className="flex items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-bold text-white">Quick Review</h3>
-              <p className="text-xs text-white/40">One sentence is enough.</p>
+              <p className="text-xs text-white/50">One sentence is enough.</p>
             </div>
             <CheckCircle2 size={18} className="text-emerald-400" />
           </div>
@@ -131,11 +131,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
             onChange={(e) => setDraftReview(e.target.value)}
             placeholder="What moved forward?"
             rows={4}
-            className="w-full bg-navy-medium/60 border border-white/10 rounded-2xl p-4 text-white placeholder:text-white/20 focus:border-gold outline-none transition-all resize-none"
+            className="w-full bg-navy-medium/60 border border-white/10 rounded-2xl p-4 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all resize-none"
           />
 
           <div className="flex items-center justify-between gap-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest text-white/30">
+            <span className="text-xs font-bold uppercase tracking-widest text-white/50">
               {draftReview.trim() !== reviewNote ? 'Unsaved review' : saveLabel(reviewSaveStatus)}
             </span>
             <button

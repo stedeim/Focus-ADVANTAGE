@@ -131,7 +131,7 @@ export default function App() {
 
   if (!sessionReady || workspace.phase === 'loading') return (
     <div className="min-h-screen bg-navy-dark text-white flex flex-col items-center justify-center gap-3 p-6">
-      <h1 className="text-4xl font-serif italic text-gold">Focus Advantage</h1>
+      <h1 className="text-4xl font-semibold text-gold">Focus Advantage</h1>
       <p role="status">Restoring your workspace…</p>
     </div>
   );

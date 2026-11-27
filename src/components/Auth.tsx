@@ -50,7 +50,7 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-3">
-          <h1 className="text-4xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
+          <h1 className="text-4xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
           <h2 className="text-2xl font-bold">Sign in to continue</h2>
           <p className="text-white/40 text-sm">
             Recommended: email a magic link so your mission, review, and streak follow you across devices.
