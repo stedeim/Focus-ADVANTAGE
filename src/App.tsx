@@ -15,6 +15,7 @@ import type { CompletedFocusSession } from './lib/focusSession';
 import { allowStripeCheckout, openStripeCheckout } from './lib/nativeShell';
 import { readBoolean, writeBoolean } from './lib/localStore';
 import { hasLegacyGuestDraft, restoreLegacyGuestDraft } from './lib/workspaceStore';
+import { applyAndSaveFocusSession } from './lib/gamificationStore';
 
 type TabId = 'dashboard' | 'timer';
 const GUEST_MODE_KEY = 'focus_guest_mode_v2';
@@ -36,6 +37,7 @@ export default function App() {
   const [signOutError, setSignOutError] = useState(false);
   const [sessionSync, setSessionSync] = useState<{ owner: string; failed: boolean }>({ owner: '', failed: false });
   const [legacyDismissed, setLegacyDismissed] = useState(false);
+  const [mascotCelebrate, setMascotCelebrate] = useState(false);
   const stripeCheckoutAllowed = allowStripeCheckout();
   const isGuest = !cloudUser;
   const authenticated = Boolean(cloudUser) || guestEnabled;
@@ -46,6 +48,7 @@ export default function App() {
 
   useEffect(() => {
     setActiveTab('dashboard');
+    setMascotCelebrate(false);
     setShowPaywall(false);
     setPendingPaywall(false);
     setPrompted({ owner, value: readBoolean(promptedKey(owner)) });
@@ -70,6 +73,14 @@ export default function App() {
   const handleSessionComplete = (session: CompletedFocusSession) => {
     const nextStreak = data.streak + (session.fullBlock ? 1 : 0);
     workspace.update({ streak: nextStreak });
+    if (owner) {
+      try {
+        const outcome = applyAndSaveFocusSession(owner, session);
+        // Celebrate only after a kept day or level-up, and never during a running block
+        // (this handler already returns the user to the dashboard).
+        if (outcome.firstKeptToday || outcome.levelUp) setMascotCelebrate(true);
+      } catch { /* gamification must not block session completion */ }
+    }
     if (cloudUser) {
       const completionOwner = owner;
       void recordFocusSession({
@@ -159,11 +170,12 @@ export default function App() {
         <Dashboard key={owner}
           mission={data.current_mission} reviewNote={data.last_review}
           setMission={(current_mission) => workspace.update({ current_mission })}
-          onMissionStart={(current_mission) => { workspace.update({ current_mission }); setActiveTab('timer'); }}
+          onMissionStart={(current_mission) => { workspace.update({ current_mission }); setMascotCelebrate(false); setActiveTab('timer'); }}
           onSaveReview={handleSaveReview} onOpenPaywall={openPaywall} isPremium={isPremium}
           showPremiumOffer={stripeCheckoutAllowed} history={focus.history} activeSession={focus.session !== null}
           missionSaveStatus={workspace.statuses.current_mission} reviewSaveStatus={workspace.statuses.last_review}
           storageFailed={workspace.storageFailed} onRetrySave={workspace.retry}
+          mascotState={mascotCelebrate ? 'celebrate' : 'idle'} onCelebrateEnd={() => setMascotCelebrate(false)}
         />
       ) : (
         <FocusTimer mission={focus.session?.mission || data.current_mission || null} streak={data.streak}
