@@ -56,8 +56,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
             <MascotSlot state="idle" size={160} />
           </div>
           <div className="space-y-2">
-            <h1 className="text-5xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-white/40 text-sm uppercase tracking-[0.3em]">MVP setup</p>
+            <h1 className="text-5xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
+            <p className="text-white/50 text-sm uppercase tracking-[0.3em]">MVP setup</p>
           </div>
           <p className="text-white/60 text-sm leading-relaxed">
             Set the basics in under a minute and jump into the dashboard.
@@ -66,7 +66,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
 
         <div className="space-y-6 rounded-3xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
           <div className="space-y-3">
-            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
+            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
               What best describes your work?
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -87,7 +87,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           </div>
 
           <div className="space-y-3">
-            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
+            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
               How long can you usually focus?
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -108,7 +108,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           </div>
 
           <div className="space-y-3">
-            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
+            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
               What is your main goal for the next 30 days?
             </label>
             <div className="relative">
@@ -118,7 +118,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
                 placeholder="e.g. Finish the landing page, study every day, ship my app..."
-                className="w-full h-36 bg-white/5 border border-white/10 rounded-2xl p-4 pl-12 text-white placeholder:text-white/25 focus:border-gold outline-none transition-all resize-none"
+                className="w-full h-36 bg-white/5 border border-white/10 rounded-2xl p-4 pl-12 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all resize-none"
               />
             </div>
           </div>
@@ -133,7 +133,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           {!isSubmitting && <ChevronRight size={18} />}
         </button>
 
-        <div className="flex items-center justify-center gap-2 text-[10px] uppercase tracking-[0.25em] text-white/25">
+        <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.25em] text-white/50">
           <Check size={14} />
           <span>Only the essentials</span>
         </div>
