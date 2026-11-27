@@ -12,7 +12,7 @@ import { useFocusSession } from './hooks/useFocusSession';
 import { useWorkspace } from './hooks/useWorkspace';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import type { CompletedFocusSession } from './lib/focusSession';
-import { isNativeApp } from './lib/nativeShell';
+import { allowStripeCheckout, openStripeCheckout } from './lib/nativeShell';
 import { readBoolean, writeBoolean } from './lib/localStore';
 import { hasLegacyGuestDraft, restoreLegacyGuestDraft } from './lib/workspaceStore';
 
@@ -36,7 +36,7 @@ export default function App() {
   const [signOutError, setSignOutError] = useState(false);
   const [sessionSync, setSessionSync] = useState<{ owner: string; failed: boolean }>({ owner: '', failed: false });
   const [legacyDismissed, setLegacyDismissed] = useState(false);
-  const nativeApp = isNativeApp();
+  const stripeCheckoutAllowed = allowStripeCheckout();
   const isGuest = !cloudUser;
   const authenticated = Boolean(cloudUser) || guestEnabled;
   // No legacy local flag or client-writable profile field can grant Premium.
@@ -82,7 +82,7 @@ export default function App() {
       });
     }
     setActiveTab('dashboard');
-    setPendingPaywall(!nativeApp);
+    setPendingPaywall(stripeCheckoutAllowed);
   };
   const focus = useFocusSession(sessionReady && authenticated && workspace.phase === 'ready' ? owner : null, handleSessionComplete);
 
@@ -100,7 +100,7 @@ export default function App() {
   };
   const handleGuestLogin = () => { writeBoolean(GUEST_MODE_KEY, true); setGuestEnabled(true); };
   const openPaywall = () => {
-    if (nativeApp) return;
+    if (!allowStripeCheckout()) return;
     setPendingPaywall(false);
     setShowPaywall(true);
     setPrompted({ owner, value: true });
@@ -112,11 +112,10 @@ export default function App() {
     setPendingPaywall(false);
   };
   const handleUpgradeNow = () => {
-    if (nativeApp) return;
     const paymentLink = import.meta.env.VITE_STRIPE_PAYMENT_LINK_URL || 'https://buy.stripe.com/3cI8wP3bbeJJ0eQ02424002';
     const checkoutUrl = new URL(paymentLink);
     if (cloudUser && userEmail.includes('@')) checkoutUrl.searchParams.set('prefilled_email', userEmail);
-    window.location.href = checkoutUrl.toString();
+    openStripeCheckout(checkoutUrl.toString());
   };
 
   if (!sessionReady || workspace.phase === 'loading') return (
@@ -148,7 +147,7 @@ export default function App() {
   ) : null;
   if (!data.onboarding) return <>{legacyNotice}<Onboarding onComplete={(onboarding) => workspace.update({ onboarding })} /></>;
   if (!authenticated) return <>{legacyNotice}<Auth supabaseConfigured={supabaseConfigured} onGuestLogin={handleGuestLogin} /></>;
-  if (showPaywall && !nativeApp) return <Paywall onUpgradeNow={handleUpgradeNow} onNotNow={() => setShowPaywall(false)} />;
+  if (showPaywall && allowStripeCheckout()) return <Paywall onUpgradeNow={handleUpgradeNow} onNotNow={() => setShowPaywall(false)} />;
 
   return (
     <Layout activeTab={activeTab} setActiveTab={setActiveTab} userLabel={isGuest ? 'Guest' : userEmail} isGuest={isGuest} onSignOut={handleSignOut}>
@@ -162,7 +161,7 @@ export default function App() {
           setMission={(current_mission) => workspace.update({ current_mission })}
           onMissionStart={(current_mission) => { workspace.update({ current_mission }); setActiveTab('timer'); }}
           onSaveReview={handleSaveReview} onOpenPaywall={openPaywall} isPremium={isPremium}
-          showPremiumOffer={!nativeApp} history={focus.history} activeSession={focus.session !== null}
+          showPremiumOffer={stripeCheckoutAllowed} history={focus.history} activeSession={focus.session !== null}
           missionSaveStatus={workspace.statuses.current_mission} reviewSaveStatus={workspace.statuses.last_review}
           storageFailed={workspace.storageFailed} onRetrySave={workspace.retry}
         />

@@ -1,4 +1,5 @@
 import React from 'react';
+import { allowStripeCheckout } from '../lib/nativeShell';
 import { motion } from 'motion/react';
 import { Check, Crown, Sparkles, Lock } from 'lucide-react';
 
@@ -15,6 +16,9 @@ const premiumBullets = [
 ];
 
 export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
+  // Defense in depth: never render or start checkout on native.
+  if (!allowStripeCheckout()) return null;
+
   return (
     <div className="min-h-screen bg-navy-dark text-white flex items-center justify-center p-6 relative overflow-hidden">
       <div className="atmosphere" />

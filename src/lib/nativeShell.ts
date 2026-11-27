@@ -45,3 +45,13 @@ export async function hideNativeSplash() {
     console.warn('Splash hide skipped', error);
   }
 }
+
+/** Web may open Stripe checkout. Native must not (Apple 3.1.1 / Play Billing). */
+export const allowStripeCheckout = (native = isNativeApp()) => !native;
+
+/** Opens a Stripe Payment Link only when checkout is allowed on this platform. */
+export function openStripeCheckout(url: string): boolean {
+  if (!allowStripeCheckout()) return false;
+  window.location.href = url;
+  return true;
+}
