@@ -40,9 +40,9 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   return (
     <div className="flex flex-col items-center justify-center min-h-[70vh] space-y-10 py-8 text-center">
       <div className="space-y-3">
-        <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-gold/70">Focus Session</p>
+        <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold/70">Focus Session</p>
         <h2 className="text-3xl font-bold text-white break-words max-w-full">{mission || "Set today's mission first"}</h2>
-        <p className="text-sm text-white/40">One 25-minute block. Your timer keeps time when you leave this screen.</p>
+        <p className="text-sm text-white/50">One 25-minute block. Your timer keeps time when you leave this screen.</p>
       </div>
 
       <div className="relative w-full max-w-72 aspect-square flex items-center justify-center">
@@ -80,7 +80,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
           >
             {formatTime(timeLeft)}
           </motion.span>
-          <span className="text-[10px] font-bold text-gold uppercase tracking-[0.3em] mt-4">
+          <span className="text-xs font-bold text-gold uppercase tracking-[0.3em] mt-4">
             {statusLabel}
           </span>
         </div>
@@ -113,7 +113,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
             className={streak > 0 ? 'text-gold' : 'text-white/10'}
             fill={streak > 0 ? 'currentColor' : 'none'}
           />
-          <span className="text-[8px] font-bold text-white/20 uppercase tracking-tighter mt-1">{streak || 0}</span>
+          <span className="text-xs font-bold text-white/50 uppercase tracking-tighter mt-1">{streak || 0}</span>
         </div>
       </div>
 
@@ -123,7 +123,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         </button>
       )}
       {saveFailed && <p role="alert" className="text-sm text-amber-300">This device could not save progress. Keep this page open until you finish.</p>}
-      <div className="text-xs text-white/30 uppercase tracking-[0.25em]">{DEFAULT_MINUTES}-minute session</div>
+      <div className="text-xs text-white/50 uppercase tracking-[0.25em]">{DEFAULT_MINUTES}-minute session</div>
     </div>
   );
 };

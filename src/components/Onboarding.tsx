@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { ChevronRight, Target, Check } from 'lucide-react';
 import { MascotSlot } from './mascot/MascotSlot';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
@@ -26,6 +26,7 @@ const CAPACITIES: { id: FocusCapacity; label: string }[] = [
 ];
 
 export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
+  const reduceMotion = useReducedMotion();
   const [workType, setWorkType] = useState<WorkType>('corporate');
   const [capacity, setCapacity] = useState<FocusCapacity>('20-30');
   const [goal, setGoal] = useState('');
@@ -47,8 +48,9 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
       <div className="atmosphere" />
 
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
+        transition={reduceMotion ? { duration: 0 } : undefined}
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-4">

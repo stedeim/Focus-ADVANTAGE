@@ -35,8 +35,8 @@ export const Layout: React.FC<LayoutProps> = ({
         <div className="mb-12 flex items-center gap-3">
           <MascotSlot state="idle" size={32} />
           <div className="min-w-0">
-            <h1 className="text-2xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 mt-2">MVP Mode</p>
+            <h1 className="text-2xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/50 mt-2">MVP Mode</p>
           </div>
         </div>
 
@@ -48,7 +48,7 @@ export const Layout: React.FC<LayoutProps> = ({
               className={`w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none group ${
                 activeTab === item.id
                   ? 'bg-gold/10 text-gold border border-gold/20'
-                  : 'text-white/40 hover:text-white/60 hover:bg-white/5 border border-transparent'
+                  : 'text-white/50 hover:text-white/80 hover:bg-white/5 border border-transparent'
               }`}
             >
               <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
@@ -70,7 +70,7 @@ export const Layout: React.FC<LayoutProps> = ({
         {onSignOut && (
           <div className="mt-auto pt-6 border-t border-white/5 space-y-3">
             <div className="px-1">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-white/30">
+              <p className="text-xs font-bold uppercase tracking-widest text-white/50">
                 {isGuest ? 'Guest session' : 'Signed in'}
               </p>
               <p className="text-xs text-white/55 truncate">{userLabel || (isGuest ? 'Local only' : 'Account')}</p>
@@ -78,7 +78,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <button
               type="button"
               onClick={onSignOut}
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-white/40 hover:text-gold hover:bg-white/5 transition-colors"
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-white/50 hover:text-gold hover:bg-white/5 transition-colors"
             >
               <LogOut size={16} />
               <span className="text-xs font-bold uppercase tracking-widest">Sign out</span>
@@ -92,8 +92,8 @@ export const Layout: React.FC<LayoutProps> = ({
           <div className="flex items-center gap-3 min-w-0">
             <MascotSlot state="idle" size={32} />
             <div className="flex flex-col min-w-0">
-            <h1 className="text-2xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 mt-0.5 truncate">
+            <h1 className="text-2xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/50 mt-0.5 truncate">
               {isGuest ? 'Guest · MVP Mode' : userLabel || 'MVP Mode'}
             </p>
             </div>
@@ -129,10 +129,10 @@ export const Layout: React.FC<LayoutProps> = ({
               onClick={() => setActiveTab(item.id)}
               className="relative flex flex-col items-center gap-1 group w-14"
             >
-              <div className={`p-2 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none ${activeTab === item.id ? 'text-gold motion-reduce:scale-100 scale-110' : 'text-white/20 hover:text-white/40'}`}>
+              <div className={`p-2 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none ${activeTab === item.id ? 'text-gold motion-reduce:scale-100 scale-110' : 'text-white/50 hover:text-white/80'}`}>
                 <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
               </div>
-              <span className={`text-[9px] font-bold uppercase tracking-wider transition-opacity duration-300 motion-reduce:transition-none ${activeTab === item.id ? 'opacity-100 text-gold' : 'opacity-0'}`}>
+              <span className={`text-xs font-bold uppercase tracking-wider transition-opacity duration-300 motion-reduce:transition-none ${activeTab === item.id ? 'opacity-100 text-gold' : 'opacity-0'}`}>
                 {item.label}
               </span>
               {activeTab === item.id && (
