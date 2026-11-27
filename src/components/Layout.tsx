@@ -1,6 +1,6 @@
 import React from 'react';
 import { LayoutDashboard, LogOut, Timer } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { MascotSlot } from './mascot/MascotSlot';
 
 interface LayoutProps {
@@ -25,6 +25,8 @@ export const Layout: React.FC<LayoutProps> = ({
   isGuest = false,
   onSignOut,
 }) => {
+  const reduceMotion = useReducedMotion();
+
   return (
     <div className="flex flex-col md:flex-row min-h-screen bg-navy-dark text-white overflow-hidden relative">
       <div className="atmosphere" />
@@ -43,7 +45,7 @@ export const Layout: React.FC<LayoutProps> = ({
             <button
               key={item.id}
               onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all duration-300 group ${
+              className={`w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none group ${
                 activeTab === item.id
                   ? 'bg-gold/10 text-gold border border-gold/20'
                   : 'text-white/40 hover:text-white/60 hover:bg-white/5 border border-transparent'
@@ -52,10 +54,14 @@ export const Layout: React.FC<LayoutProps> = ({
               <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
               <span className="text-xs font-bold uppercase tracking-widest">{item.label}</span>
               {activeTab === item.id && (
-                <motion.div
-                  layoutId="nav-indicator-desktop"
-                  className="ml-auto w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
-                />
+                reduceMotion ? (
+                  <div className="ml-auto w-1.5 h-1.5 bg-gold rounded-full" />
+                ) : (
+                  <motion.div
+                    layoutId="nav-indicator-desktop"
+                    className="ml-auto w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
+                  />
+                )
               )}
             </button>
           ))}
@@ -107,9 +113,9 @@ export const Layout: React.FC<LayoutProps> = ({
         <main className="flex-1 overflow-y-auto px-6 pb-32 md:pb-12 pt-4 z-10 scrollbar-hide">
           <motion.div
             key={activeTab}
-            initial={{ opacity: 0, y: 12 }}
+            initial={reduceMotion ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
+            transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
             className="max-w-4xl mx-auto h-full"
           >
             {children}
@@ -123,17 +129,21 @@ export const Layout: React.FC<LayoutProps> = ({
               onClick={() => setActiveTab(item.id)}
               className="relative flex flex-col items-center gap-1 group w-14"
             >
-              <div className={`p-2 rounded-2xl transition-all duration-300 ${activeTab === item.id ? 'text-gold scale-110' : 'text-white/20 hover:text-white/40'}`}>
+              <div className={`p-2 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none ${activeTab === item.id ? 'text-gold motion-reduce:scale-100 scale-110' : 'text-white/20 hover:text-white/40'}`}>
                 <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
               </div>
-              <span className={`text-[9px] font-bold uppercase tracking-wider transition-opacity duration-300 ${activeTab === item.id ? 'opacity-100 text-gold' : 'opacity-0'}`}>
+              <span className={`text-[9px] font-bold uppercase tracking-wider transition-opacity duration-300 motion-reduce:transition-none ${activeTab === item.id ? 'opacity-100 text-gold' : 'opacity-0'}`}>
                 {item.label}
               </span>
               {activeTab === item.id && (
-                <motion.div
-                  layoutId="nav-indicator-mobile"
-                  className="absolute -top-2 w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
-                />
+                reduceMotion ? (
+                  <div className="absolute -top-2 w-1.5 h-1.5 bg-gold rounded-full" />
+                ) : (
+                  <motion.div
+                    layoutId="nav-indicator-mobile"
+                    className="absolute -top-2 w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
+                  />
+                )
               )}
             </button>
           ))}

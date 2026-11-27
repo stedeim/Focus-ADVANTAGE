@@ -1,6 +1,6 @@
 import React from 'react';
 import { Pause, Play, RotateCcw, Flame } from 'lucide-react';
-import { motion } from 'motion/react';
+import { motion, useReducedMotion } from 'motion/react';
 import { MascotSlot } from './mascot/MascotSlot';
 
 interface FocusTimerProps {
@@ -25,6 +25,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   timeLeft, isActive, hasSession, onStart, onPause, onReset, onFinish, saveFailed,
 }) => {
   const progress = 1 - timeLeft / TOTAL_SECONDS;
+  const reduceMotion = useReducedMotion();
 
   const formatTime = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
@@ -63,7 +64,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
             strokeWidth="4"
             strokeDasharray={2 * Math.PI * 130}
             animate={{ strokeDashoffset: 2 * Math.PI * 130 * (1 - progress) }}
-            transition={{ duration: 1, ease: 'linear' }}
+            transition={reduceMotion ? { duration: 0 } : { duration: 1, ease: 'linear' }}
             strokeLinecap="round"
             className="drop-shadow-[0_0_10px_rgba(234,179,8,0.5)]"
           />
@@ -71,9 +72,10 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <motion.span
-            key={timeLeft}
-            initial={{ opacity: 0.8 }}
+            key={reduceMotion ? 'clock' : timeLeft}
+            initial={reduceMotion ? false : { opacity: 0.8 }}
             animate={{ opacity: 1 }}
+            transition={reduceMotion ? { duration: 0 } : undefined}
             className="text-7xl font-bold tracking-tighter text-white"
           >
             {formatTime(timeLeft)}
@@ -99,7 +101,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
         <button
           onClick={isActive ? onPause : onStart}
-          className="w-20 h-20 rounded-full bg-gold text-navy-dark flex items-center justify-center hover:scale-105 transition-all shadow-xl"
+          className="w-20 h-20 rounded-full bg-gold text-navy-dark flex items-center justify-center hover:scale-105 transition-all motion-reduce:hover:scale-100 motion-reduce:transition-none shadow-xl"
           aria-label={isActive ? 'Pause timer' : hasSession ? 'Resume timer' : 'Start timer'}
         >
           {isActive ? <Pause size={32} fill="currentColor" /> : <Play size={32} fill="currentColor" className="ml-1" />}
