@@ -1,24 +1,24 @@
 import { useEffect, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
-import { getSupabaseClient, isSupabaseConfigured, signOutSupabase } from '../lib/supabaseClient';
+import { getSupabaseClient, signOutSupabase } from '../lib/supabaseClient';
 
-export function useSupabaseSession() {
-  const [ready, setReady] = useState(!isSupabaseConfigured());
+export function useSupabaseSession(supabase = getSupabaseClient()) {
+  const [ready, setReady] = useState(!supabase);
   const [user, setUser] = useState<User | null>(null);
 
   useEffect(() => {
-    const supabase = getSupabaseClient();
     if (!supabase) {
       setReady(true);
       return;
     }
 
     let cancelled = false;
+    let authChanged = false;
 
     supabase.auth
       .getSession()
       .then(({ data }) => {
-        if (!cancelled) {
+        if (!cancelled && !authChanged) {
           setUser(data.session?.user ?? null);
         }
       })
@@ -34,8 +34,10 @@ export function useSupabaseSession() {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, session) => {
+      authChanged = true;
       if (!cancelled) {
         setUser(session?.user ?? null);
+        setReady(true);
       }
     });
 
@@ -43,12 +45,12 @@ export function useSupabaseSession() {
       cancelled = true;
       subscription.unsubscribe();
     };
-  }, []);
+  }, [supabase]);
 
   return {
     ready,
     user,
-    configured: isSupabaseConfigured(),
-    signOut: signOutSupabase,
+    configured: Boolean(supabase),
+    signOut: () => signOutSupabase(supabase),
   };
 }

@@ -1,6 +1,6 @@
 # iOS TestFlight runbook (Owner)
 
-This repo is as store-ready as a Linux agent can make it: branding, bundle id, URL scheme, ATS, orientation, status bar, privacy manifest, and placeholder icon/splash. **Signing, Archive, and TestFlight upload still require a Mac + an Apple Developer Program account.** There is no Mac pool on this agent.
+The committed project includes branding, bundle ID, URL scheme, ATS, orientation, status bar, privacy manifest, and placeholder icon/splash. These are source preparations, not a signed or tested build. **An archive and TestFlight upload require a Mac and an Apple Developer Program account.**
 
 Capacitor 8 uses Swift Package Manager. Open **`ios/App/App.xcodeproj`**. Do **not** expect `ios/App/App.xcworkspace` (that file exists only if CocoaPods is added later). Xcode’s inner `App.xcodeproj/project.xcworkspace` is not the file you open.
 
@@ -23,13 +23,13 @@ Associated Domains / Universal Links are **not** enabled. Native auth uses the c
 
 ## Billing warning (read this first)
 
-**Apple In-App Purchase is required before a public App Store release of Premium.** Stripe Checkout / Payment Links are **web-only**. TestFlight *internal* testing of the wrap can still open the existing Stripe paywall in Safari; App Review will reject Guideline 3.1.1 if iOS users pay for Premium through Stripe. Do **not** implement Apple IAP in this pass. Do **not** submit the app for App Store review until IAP exists.
+The iOS app hides Premium purchase prompts and disables the Stripe upgrade flow; Stripe checkout remains on web. Apple In-App Purchase is not implemented. Verify the native purchase boundary in device testing. Before enabling native monetization, verify [App Review Guideline 3.1](https://developer.apple.com/app-store/review/guidelines/#payments) for the target storefronts and implement compliant billing or an applicable alternative. If native magic-link sign-up remains enabled, provide in-app account deletion and accurate privacy disclosures before public submission.
 
 ## Owner steps
 
 ### 1. Mac prerequisites
 
-1. Install **Xcode 16+** from the Mac App Store, then open it once and accept the license.
+1. Install **Xcode 26+** with the iOS 26 SDK or later, then open it once and accept the license. See [Apple’s upload requirements](https://developer.apple.com/news/upcoming-requirements/?id=04282026a).
 2. Install the iOS platform: Xcode → Settings → Platforms → iOS.
 3. Join / sign in to the [Apple Developer Program](https://developer.apple.com/programs/) ($99/year) with the account that will own `app.focusadvantage`.
 4. In a terminal: `xcode-select -p` should print an Xcode path. `sudo xcodebuild -license accept` if prompted.
@@ -62,7 +62,7 @@ npm install
 npm run cap:sync             # vite build + npx cap sync
 ```
 
-Do **not** set `server.url` in `capacitor.config.ts`. That would point the binary at localhost.
+Leave `server.url` unset so the binary loads bundled web assets. Leave the iOS local scheme at Capacitor’s default; `focusadvantage://auth/callback` is a separate system deep link.
 
 Optional: `npm run cap:ios` also opens Xcode after sync.
 
@@ -91,7 +91,7 @@ If Apple still asks export-compliance on first upload, answer **No** for the cur
 3. Add the processed build to the group. Testers install **TestFlight** from the App Store, then install Focus Advantage.
 4. Smoke-check: launch splash (`#050B15`), onboarding, guest dashboard, magic-link return via `focusadvantage://auth/callback` (keep the app installed; open the email **on the phone**).
 
-External TestFlight / public App Store: not this ticket. External testing needs Beta App Review; public Premium needs Apple IAP.
+External TestFlight requires Beta App Review. Public distribution requires separate readiness checks and a compliant approach to native billing.
 
 ### 8. Next upload
 
@@ -116,6 +116,6 @@ Do not add the entitlement in git until step 1 is live.
 - Creating the ASC app record and TestFlight group
 - Device / simulator run and magic-link email on a real iPhone
 - Associated Domains entitlement + AASA file on the web host
-- Apple IAP products, Paid Apps agreement, and replacing Stripe on iOS before App Review
+- Verify native purchase prompts and checkout remain disabled for App Review unless compliant billing is implemented; Paid Apps agreement and products if using Apple IAP
 - App Store listing assets (screenshots, description, privacy policy URL, age rating)
 - Replacing the placeholder icon/splash in `resources/` if you want a designed mark (`resources/icon.png` 1024², `resources/splash.png` 2732², both `#050B15`)

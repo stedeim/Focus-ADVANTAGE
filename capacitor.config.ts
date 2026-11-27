@@ -9,7 +9,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     androidScheme: 'https',
-    iosScheme: 'https',
+    // iOS uses Capacitor's default local scheme; WKWebView reserves HTTP(S).
   },
   ios: {
     contentInset: 'automatic',

@@ -1,4 +1,6 @@
 import React from 'react';
+import type { SaveStatus } from '../hooks/useWorkspace';
+import type { CompletedFocusSession } from '../lib/focusSession';
 import { ChevronRight, CheckCircle2, Target, BadgePercent, Lock } from 'lucide-react';
 
 interface DashboardProps {
@@ -9,7 +11,13 @@ interface DashboardProps {
   onSaveReview: (note: string) => void;
   onOpenPaywall: () => void;
   isPremium: boolean;
-  saveDestination?: 'cloud' | 'local';
+  missionSaveStatus: SaveStatus;
+  reviewSaveStatus: SaveStatus;
+  storageFailed?: boolean;
+  onRetrySave: () => void;
+  showPremiumOffer?: boolean;
+  activeSession?: boolean;
+  history?: CompletedFocusSession[];
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -20,10 +28,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
   onSaveReview,
   onOpenPaywall,
   isPremium,
-  saveDestination = 'local',
+  missionSaveStatus, reviewSaveStatus, storageFailed = false, onRetrySave,
+  showPremiumOffer = true,
+  activeSession = false,
+  history = [],
 }) => {
   const [draftReview, setDraftReview] = React.useState(reviewNote);
-  const [saved, setSaved] = React.useState(false);
 
   React.useEffect(() => {
     setDraftReview(reviewNote);
@@ -31,9 +41,9 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
   const handleSaveReview = () => {
     onSaveReview(draftReview.trim());
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1200);
   };
+
+  const saveLabel = (status: SaveStatus) => status === 'saving' ? 'Saving to cloud…' : status === 'cloud' ? 'Saved to cloud' : status === 'error' ? (storageFailed ? 'Cloud save failed; device storage is unavailable.' : 'Cloud save failed. Your device draft is kept.') : storageFailed ? 'Not saved on this device' : 'Saved on this device';
 
   return (
     <div className="py-6">
@@ -60,7 +70,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        {!isPremium && (
+        {!isPremium && showPremiumOffer && (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-gold text-[10px] font-bold uppercase tracking-widest">
@@ -88,11 +98,12 @@ export const Dashboard: React.FC<DashboardProps> = ({
             placeholder="Example: Finish onboarding copy"
             className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 px-4 text-white placeholder:text-white/20 focus:border-gold outline-none transition-all"
           />
+          <p role="status" className="text-xs text-white/60">{saveLabel(missionSaveStatus)}</p>
           <button
             onClick={() => onMissionStart(mission.trim() || 'Deep Work Session')}
             className="gold-button w-full"
           >
-            Start Focus Session
+            {activeSession ? 'Return to Focus Session' : 'Start Focus Session'}
             <ChevronRight size={16} />
           </button>
         </div>
@@ -116,16 +127,34 @@ export const Dashboard: React.FC<DashboardProps> = ({
 
           <div className="flex items-center justify-between gap-3">
             <span className="text-[10px] font-bold uppercase tracking-widest text-white/30">
-              {saveDestination === 'cloud' ? 'Saved to cloud' : 'Saved locally'}
+              {draftReview.trim() !== reviewNote ? 'Unsaved review' : saveLabel(reviewSaveStatus)}
             </span>
             <button
               onClick={handleSaveReview}
               className="px-4 py-3 rounded-2xl bg-gold text-navy-dark font-bold text-xs uppercase tracking-widest"
             >
-              {saved ? 'Saved' : 'Save Review'}
+              {reviewSaveStatus === 'saving' ? 'Saving…' : 'Save Review'}
             </button>
           </div>
         </div>
+        {(missionSaveStatus === 'error' || reviewSaveStatus === 'error') && <button onClick={onRetrySave} className="rounded-xl border border-gold/30 px-4 py-3 text-gold">Retry cloud save</button>}
+        <section className="border-t border-white/10 pt-5 space-y-3" aria-labelledby="recent-sessions">
+          <h3 id="recent-sessions" className="text-lg font-bold">Recent sessions</h3>
+          <p className="text-xs text-white/60">Your 10 most recent sessions on this device. Guest sessions stay separate.</p>
+          {history.length === 0 ? <p className="text-sm text-white/60">Finish your first session to see it here.</p> : (
+            <ol className="space-y-3">
+              {history.slice(0, 10).map((session) => (
+                <li key={session.id} className="rounded-xl border border-white/10 p-3">
+                  <p className="font-medium break-words">{session.mission}</p>
+                  <p className="text-sm text-white/60">
+                    {Math.floor(session.durationSeconds / 60)}m {session.durationSeconds % 60}s · {session.fullBlock ? 'Full focus block' : 'Finished early'}
+                  </p>
+                  <time className="text-xs text-white/50" dateTime={new Date(session.completedAt).toISOString()}>{new Date(session.completedAt).toLocaleString()}</time>
+                </li>
+              ))}
+            </ol>
+          )}
+        </section>
       </section>
     </div>
   );

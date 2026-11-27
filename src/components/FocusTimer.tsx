@@ -1,11 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { Pause, Play, RotateCcw, Flame } from 'lucide-react';
 import { motion } from 'motion/react';
 
 interface FocusTimerProps {
   mission?: string | null;
   streak?: number;
-  onSessionComplete?: (details: { durationSeconds: number }) => void;
+  timeLeft: number;
+  isActive: boolean;
+  hasSession: boolean;
+  onStart: () => void;
+  onPause: () => void;
+  onReset: () => void;
+  onFinish: () => void;
+  saveFailed?: boolean;
 }
 
 const DEFAULT_MINUTES = 25;
@@ -14,37 +21,8 @@ const TOTAL_SECONDS = DEFAULT_MINUTES * 60;
 export const FocusTimer: React.FC<FocusTimerProps> = ({
   mission,
   streak = 0,
-  onSessionComplete,
+  timeLeft, isActive, hasSession, onStart, onPause, onReset, onFinish, saveFailed,
 }) => {
-  const completionHandled = useRef(false);
-
-  const [timeLeft, setTimeLeft] = useState(TOTAL_SECONDS);
-  const [isActive, setIsActive] = useState(false);
-
-  useEffect(() => {
-    if (!isActive) return;
-
-    const interval = window.setInterval(() => {
-      setTimeLeft((prev) => (prev <= 1 ? 0 : prev - 1));
-    }, 1000);
-
-    return () => window.clearInterval(interval);
-  }, [isActive]);
-
-  useEffect(() => {
-    if (timeLeft > 0) {
-      completionHandled.current = false;
-      return;
-    }
-
-    if (!isActive || completionHandled.current) return;
-
-    completionHandled.current = true;
-    setIsActive(false);
-    setTimeLeft(TOTAL_SECONDS);
-    onSessionComplete?.({ durationSeconds: TOTAL_SECONDS });
-  }, [isActive, onSessionComplete, timeLeft]);
-
   const progress = 1 - timeLeft / TOTAL_SECONDS;
 
   const formatTime = (seconds: number) => {
@@ -53,32 +31,18 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
     return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
   };
 
-  const toggleTimer = () => {
-    if (timeLeft === 0) {
-      setTimeLeft(TOTAL_SECONDS);
-    }
-
-    setIsActive((prev) => !prev);
-  };
-
-  const resetTimer = () => {
-    setIsActive(false);
-    setTimeLeft(TOTAL_SECONDS);
-    completionHandled.current = false;
-  };
-
-  const statusLabel = isActive ? 'Deep Work' : timeLeft === TOTAL_SECONDS ? 'Ready' : 'Paused';
+  const statusLabel = isActive ? 'Deep Work' : !hasSession ? 'Ready' : 'Paused';
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[70vh] space-y-10 py-8 text-center">
       <div className="space-y-3">
         <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-gold/70">Focus Session</p>
-        <h2 className="text-3xl font-bold text-white">{mission || "Set today's mission first"}</h2>
-        <p className="text-sm text-white/40">One 25-minute block. Start, focus, finish, review.</p>
+        <h2 className="text-3xl font-bold text-white break-words max-w-full">{mission || "Set today's mission first"}</h2>
+        <p className="text-sm text-white/40">One 25-minute block. Your timer keeps time when you leave this screen.</p>
       </div>
 
-      <div className="relative w-72 h-72 flex items-center justify-center">
-        <svg className="w-full h-full -rotate-90">
+      <div className="relative w-full max-w-72 aspect-square flex items-center justify-center">
+        <svg viewBox="0 0 288 288" className="w-full h-full -rotate-90" aria-hidden="true">
           <circle
             cx="144"
             cy="144"
@@ -119,7 +83,7 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
 
       <div className="flex items-center gap-5">
         <button
-          onClick={resetTimer}
+          onClick={onReset}
           className="w-12 h-12 rounded-full bg-navy-medium border border-white/5 text-white/40 flex items-center justify-center hover:text-gold transition-all shadow-sm"
           aria-label="Reset timer"
         >
@@ -127,14 +91,14 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         </button>
 
         <button
-          onClick={toggleTimer}
+          onClick={isActive ? onPause : onStart}
           className="w-20 h-20 rounded-full bg-gold text-navy-dark flex items-center justify-center hover:scale-105 transition-all shadow-xl"
-          aria-label={isActive ? 'Pause timer' : 'Start timer'}
+          aria-label={isActive ? 'Pause timer' : hasSession ? 'Resume timer' : 'Start timer'}
         >
           {isActive ? <Pause size={32} fill="currentColor" /> : <Play size={32} fill="currentColor" className="ml-1" />}
         </button>
 
-        <div className="w-12 h-12 flex flex-col items-center justify-center">
+        <div className="w-12 h-12 flex flex-col items-center justify-center" title="Completed focus blocks">
           <Flame
             size={20}
             className={streak > 0 ? 'text-gold' : 'text-white/10'}
@@ -144,6 +108,12 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
         </div>
       </div>
 
+      {hasSession && timeLeft < TOTAL_SECONDS && (
+        <button onClick={onFinish} className="rounded-xl border border-white/20 px-5 py-3 text-sm text-white/80 hover:border-gold">
+          Finish session early
+        </button>
+      )}
+      {saveFailed && <p role="alert" className="text-sm text-amber-300">This device could not save progress. Keep this page open until you finish.</p>}
       <div className="text-xs text-white/30 uppercase tracking-[0.25em]">{DEFAULT_MINUTES}-minute session</div>
     </div>
   );
