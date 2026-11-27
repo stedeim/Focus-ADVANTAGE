@@ -1,6 +1,7 @@
 import React from 'react';
 import { Pause, Play, RotateCcw, Flame } from 'lucide-react';
 import { motion } from 'motion/react';
+import { MascotSlot } from './mascot/MascotSlot';
 
 interface FocusTimerProps {
   mission?: string | null;
@@ -32,6 +33,8 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
   };
 
   const statusLabel = isActive ? 'Deep Work' : !hasSession ? 'Ready' : 'Paused';
+  const mascotState = !hasSession ? 'idle' : isActive ? 'focus' : 'paused';
+  const mascotSize = !hasSession ? 96 : isActive ? 140 : 120;
 
   return (
     <div className="flex flex-col items-center justify-center min-h-[70vh] space-y-10 py-8 text-center">
@@ -79,6 +82,10 @@ export const FocusTimer: React.FC<FocusTimerProps> = ({
             {statusLabel}
           </span>
         </div>
+      </div>
+
+      <div className="w-[140px] h-[140px] flex items-center justify-center" aria-hidden>
+        <MascotSlot state={mascotState} size={mascotSize} />
       </div>
 
       <div className="flex items-center gap-5">

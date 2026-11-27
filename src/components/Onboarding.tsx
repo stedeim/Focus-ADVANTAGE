@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronRight, Sparkles, Target, Check } from 'lucide-react';
+import { ChevronRight, Target, Check } from 'lucide-react';
+import { MascotSlot } from './mascot/MascotSlot';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
 
 interface OnboardingProps {
@@ -42,7 +43,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   const canFinish = goal.trim().length > 0;
 
   return (
-    <div className="min-h-screen bg-navy-dark text-white flex items-center justify-center p-6 relative overflow-hidden">
+    <div className="min-h-screen bg-navy-dark text-white flex items-start sm:items-center justify-center p-6 py-10 relative overflow-y-auto overflow-x-hidden">
       <div className="atmosphere" />
 
       <motion.div
@@ -51,8 +52,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-4">
-          <div className="w-24 h-24 bg-navy-medium rounded-full border border-gold/30 flex items-center justify-center mx-auto shadow-[0_0_30px_rgba(234,179,8,0.1)]">
-            <Sparkles className="text-gold" size={32} />
+          <div className="flex justify-center" aria-hidden>
+            <MascotSlot state="idle" size={160} />
           </div>
           <div className="space-y-2">
             <h1 className="text-5xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>

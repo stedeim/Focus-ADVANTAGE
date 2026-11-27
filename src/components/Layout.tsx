@@ -1,6 +1,7 @@
 import React from 'react';
 import { LayoutDashboard, LogOut, Timer } from 'lucide-react';
 import { motion } from 'motion/react';
+import { MascotSlot } from './mascot/MascotSlot';
 
 interface LayoutProps {
   children: React.ReactNode;
@@ -29,9 +30,12 @@ export const Layout: React.FC<LayoutProps> = ({
       <div className="atmosphere" />
 
       <nav className="hidden md:flex flex-col w-64 bg-navy-dark/80 backdrop-blur-2xl border-r border-white/5 z-20 p-6">
-        <div className="mb-12">
-          <h1 className="text-2xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-          <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 mt-2">MVP Mode</p>
+        <div className="mb-12 flex items-center gap-3">
+          <MascotSlot state="idle" size={32} />
+          <div className="min-w-0">
+            <h1 className="text-2xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
+            <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 mt-2">MVP Mode</p>
+          </div>
         </div>
 
         <div className="flex-1 space-y-2">
@@ -79,11 +83,14 @@ export const Layout: React.FC<LayoutProps> = ({
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
         <header className="md:hidden h-20 flex items-center justify-between gap-3 px-6 z-10">
-          <div className="flex flex-col min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <MascotSlot state="idle" size={32} />
+            <div className="flex flex-col min-w-0">
             <h1 className="text-2xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
             <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 mt-0.5 truncate">
               {isGuest ? 'Guest · MVP Mode' : userLabel || 'MVP Mode'}
             </p>
+            </div>
           </div>
           {onSignOut && (
             <button

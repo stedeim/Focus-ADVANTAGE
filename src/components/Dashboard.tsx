@@ -2,6 +2,8 @@ import React from 'react';
 import type { SaveStatus } from '../hooks/useWorkspace';
 import type { CompletedFocusSession } from '../lib/focusSession';
 import { ChevronRight, CheckCircle2, Target, BadgePercent, Lock } from 'lucide-react';
+import { MascotSlot } from './mascot/MascotSlot';
+import type { LighthouseState } from './mascot/lighthouse/palette';
 
 interface DashboardProps {
   mission: string;
@@ -18,6 +20,8 @@ interface DashboardProps {
   showPremiumOffer?: boolean;
   activeSession?: boolean;
   history?: CompletedFocusSession[];
+  mascotState?: LighthouseState;
+  onCelebrateEnd?: () => void;
 }
 
 export const Dashboard: React.FC<DashboardProps> = ({
@@ -32,6 +36,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
   showPremiumOffer = true,
   activeSession = false,
   history = [],
+  mascotState = 'idle',
+  onCelebrateEnd,
 }) => {
   const [draftReview, setDraftReview] = React.useState(reviewNote);
 
@@ -49,13 +55,16 @@ export const Dashboard: React.FC<DashboardProps> = ({
     <div className="py-6">
       <section className="glass-card p-6 bg-navy-medium border border-gold/15 shadow-[0_0_30px_rgba(234,179,8,0.05)] space-y-6 max-w-2xl mx-auto">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="space-y-2">
+          <div className="flex items-start gap-3 min-w-0">
+            <MascotSlot state={mascotState} size={56} onCelebrateEnd={onCelebrateEnd} />
+            <div className="space-y-2 min-w-0">
             <div className="flex items-center gap-2 text-gold text-[10px] font-bold uppercase tracking-widest">
               <Target size={14} />
               MVP Home
             </div>
             <h2 className="text-2xl font-bold text-white">Today&apos;s Mission</h2>
             <p className="text-sm text-white/40">Set one task. Start focus. Leave a quick review.</p>
+            </div>
           </div>
 
           <div
