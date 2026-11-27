@@ -52,7 +52,7 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
         <div className="text-center space-y-3">
           <h1 className="text-4xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
           <h2 className="text-2xl font-bold">Sign in to continue</h2>
-          <p className="text-white/40 text-sm">
+          <p className="text-white/50 text-sm">
             Recommended: email a magic link so your mission, review, and streak follow you across devices.
           </p>
         </div>
@@ -77,7 +77,7 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
             <button
               type="button"
               onClick={() => setStatus('idle')}
-              className="text-xs uppercase tracking-widest font-bold text-white/40 hover:text-gold transition-colors"
+              className="text-xs uppercase tracking-widest font-bold text-white/50 hover:text-gold transition-colors"
             >
               Use a different email
             </button>
@@ -92,7 +92,7 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 autoComplete="name"
-                className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-12 pr-4 text-white placeholder:text-white/20 focus:border-gold outline-none transition-all"
+                className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-12 pr-4 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all"
               />
             </div>
 
@@ -105,7 +105,7 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
-                className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-12 pr-4 text-white placeholder:text-white/20 focus:border-gold outline-none transition-all"
+                className="w-full bg-white/5 border border-white/10 rounded-2xl py-4 pl-12 pr-4 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all"
               />
             </div>
 
@@ -128,8 +128,8 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
           <div className="absolute inset-0 flex items-center">
             <div className="w-full border-t border-white/10" />
           </div>
-          <div className="relative flex justify-center text-[10px] uppercase tracking-widest">
-            <span className="bg-navy-dark px-4 text-white/20">Or</span>
+          <div className="relative flex justify-center text-xs uppercase tracking-widest">
+            <span className="bg-navy-dark px-4 text-white/50">Or</span>
           </div>
         </div>
 
@@ -137,11 +137,11 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
           <button
             type="button"
             onClick={onGuestLogin}
-            className="w-full text-center text-xs text-white/40 hover:text-gold transition-colors uppercase tracking-widest font-bold"
+            className="w-full text-center text-xs text-white/50 hover:text-gold transition-colors uppercase tracking-widest font-bold"
           >
             Continue as Guest
           </button>
-          <p className="text-[11px] text-white/25">Guest progress stays on this device only.</p>
+          <p className="text-xs text-white/50">Guest progress stays on this device only.</p>
         </div>
       </motion.div>
     </div>
