@@ -6,6 +6,7 @@ import {
   focusStorageKey, parseFocusState, pauseFocus, reconcileFocus, remainingMilliseconds,
   resetFocus, startFocus, FOCUS_SECONDS,
 } from '../lib/focusSession';
+import { syncTimerEndNotification } from '../lib/timerNotifications';
 
 /** Mounted above the tab views, so Home/Focus navigation never stops a session. */
 export function useFocusSession(owner: string | null, onComplete: (session: CompletedFocusSession) => void) {
@@ -33,6 +34,7 @@ export function useFocusSession(owner: string | null, onComplete: (session: Comp
       setView(current.current);
     }
     setNow(timestamp);
+    void syncTimerEndNotification(transition.state.session, timestamp);
     // Do not publish cloud/streak side effects before local completion is durable.
     // If storage is temporarily full/blocked, retry it on the next lifecycle tick.
     if (!dirty.current && pendingCompletion.current) {
@@ -72,7 +74,10 @@ export function useFocusSession(owner: string | null, onComplete: (session: Comp
     }
     current.current = { owner, state };
     setView(current.current);
-    if (!owner) return;
+    void syncTimerEndNotification(state.session);
+    if (!owner) {
+      return;
+    }
 
     const tick = () => {
       if (latestOwner.current !== owner) return;
