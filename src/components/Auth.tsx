@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { AlertCircle, Check, ChevronRight, Mail, User } from 'lucide-react';
 import { Brand } from './Brand';
+import { LegalFooter } from './LegalFooter';
 import { sendMagicLink, hasAuthCallbackError, SUPABASE_CONFIG_MESSAGE } from '../lib/supabaseClient';
 
 interface AuthProps {
@@ -147,12 +148,14 @@ export const Auth: React.FC<AuthProps> = ({ supabaseConfigured, onGuestLogin }) 
           <button
             type="button"
             onClick={onGuestLogin}
-            className="w-full text-center text-xs text-white/50 hover:text-gold transition-colors uppercase tracking-widest font-bold"
+            className="w-full min-h-11 text-center text-xs text-white/65 hover:text-gold transition-colors uppercase tracking-widest font-bold"
           >
             Continue as Guest
           </button>
           <p className="text-xs text-white/50">Guest progress stays on this device only.</p>
         </div>
+
+        <LegalFooter className="pt-2" />
       </motion.div>
     </div>
   );
