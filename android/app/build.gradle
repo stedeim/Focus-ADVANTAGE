@@ -16,8 +16,25 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Upload key: read from environment variables so no keystore or password is in the repo.
+    // Set FA_UPLOAD_STORE_FILE, FA_UPLOAD_STORE_PASSWORD, FA_UPLOAD_KEY_ALIAS, FA_UPLOAD_KEY_PASSWORD
+    // when building a release bundle. Without them the release bundle is built unsigned.
+    def uploadStoreFile = System.getenv('FA_UPLOAD_STORE_FILE')
+    signingConfigs {
+        if (uploadStoreFile) {
+            upload {
+                storeFile file(uploadStoreFile)
+                storePassword System.getenv('FA_UPLOAD_STORE_PASSWORD')
+                keyAlias System.getenv('FA_UPLOAD_KEY_ALIAS')
+                keyPassword System.getenv('FA_UPLOAD_KEY_PASSWORD')
+            }
+        }
+    }
     buildTypes {
         release {
+            if (uploadStoreFile) {
+                signingConfig signingConfigs.upload
+            }
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
