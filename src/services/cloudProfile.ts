@@ -1,4 +1,5 @@
-import type { User } from '@supabase/supabase-js';
+import { FOCUS_SECONDS, HISTORY_LIMIT, isCompletedFocusSession, type CompletedFocusSession } from '../lib/focusSession';
+import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { displayNameFromUser, getSupabaseClient } from '../lib/supabaseClient';
 import { OnboardingAnswers } from '../types/onboarding';
 
@@ -13,25 +14,14 @@ export type CloudProfile = {
   premium_active: boolean;
 };
 
-export type LocalSnapshot = {
-  name?: string;
-  onboarding?: OnboardingAnswers | null;
-  mission?: string;
-  review?: string;
-  streak?: number;
-};
-
 export type ProfilePatch = {
-  email?: string | null;
-  name?: string | null;
   onboarding?: OnboardingAnswers | null;
   current_mission?: string | null;
   last_review?: string | null;
   streak?: number;
-  premium_active?: boolean;
 };
 
-const isBlank = (value: string | null | undefined) => !value || !value.trim();
+type ProfileClient = Pick<SupabaseClient, 'from'>;
 
 const isOnboardingAnswers = (value: unknown): value is OnboardingAnswers => {
   if (!value || typeof value !== 'object') {
@@ -46,8 +36,8 @@ const isOnboardingAnswers = (value: unknown): value is OnboardingAnswers => {
   );
 };
 
-const toCloudProfile = (row: Record<string, unknown>, fallbackId: string): CloudProfile => ({
-  id: typeof row.id === 'string' ? row.id : fallbackId,
+const toCloudProfile = (row: Record<string, unknown>, ownerId: string): CloudProfile => ({
+  id: ownerId,
   email: typeof row.email === 'string' ? row.email : null,
   name: typeof row.name === 'string' ? row.name : null,
   onboarding: isOnboardingAnswers(row.onboarding) ? row.onboarding : null,
@@ -57,163 +47,109 @@ const toCloudProfile = (row: Record<string, unknown>, fallbackId: string): Cloud
   premium_active: row.premium_active === true,
 });
 
-export async function fetchProfile(userId: string): Promise<CloudProfile | null> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return null;
-  }
-
-  const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
-  if (error || !data) {
-    return null;
-  }
-
-  return toCloudProfile(data as Record<string, unknown>, userId);
-}
-
-export async function saveProfile(userId: string, patch: ProfilePatch): Promise<boolean> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return false;
-  }
-
-  const { error } = await supabase
-    .from('profiles')
-    .update({
-      ...patch,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', userId);
-
-  if (error) {
-    console.warn('Failed to save profile', error.message);
-    return false;
-  }
-
-  return true;
-}
-
-const emptyProfile = (user: User, snapshot: LocalSnapshot = {}): CloudProfile => ({
-  id: user.id,
-  email: user.email ?? null,
-  name: snapshot.name?.trim() || displayNameFromUser(user),
-  onboarding: snapshot.onboarding ?? null,
-  current_mission: snapshot.mission?.trim() || null,
-  last_review: snapshot.review?.trim() || null,
-  streak: snapshot.streak ?? 0,
-  premium_active: false,
-});
-
-export async function ensureProfile(user: User, snapshot: LocalSnapshot = {}): Promise<CloudProfile | null> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
-    return null;
-  }
-
-  const existing = await fetchProfile(user.id);
-  if (existing) {
-    return existing;
-  }
-
-  const created = emptyProfile(user, snapshot);
-  const { data, error } = await supabase
-    .from('profiles')
-    .upsert(
-      {
-        id: created.id,
-        email: created.email,
-        name: created.name,
-        onboarding: created.onboarding,
-        current_mission: created.current_mission,
-        last_review: created.last_review,
-        streak: created.streak,
-        premium_active: created.premium_active,
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'id' },
-    )
-    .select('*')
-    .maybeSingle();
-
-  if (error) {
-    console.warn('Failed to create profile', error.message);
-    return created;
-  }
-
-  return data ? toCloudProfile(data as Record<string, unknown>, user.id) : created;
-}
-
-export async function migrateLocalToCloud(
-  user: User,
-  snapshot: LocalSnapshot,
-  alreadyMigrated: boolean,
+export async function fetchProfile(
+  userId: string,
+  supabase: ProfileClient | null = getSupabaseClient(),
 ): Promise<CloudProfile | null> {
-  const profile = await ensureProfile(user, alreadyMigrated ? {} : snapshot);
-  if (!profile) {
-    return null;
-  }
+  if (!supabase) throw new Error('Cloud profile is unavailable.');
+  const { data, error } = await supabase.from('profiles').select('*').eq('id', userId).maybeSingle();
+  if (error) throw new Error('Could not load cloud profile.');
+  if (!data) return null;
+  if (data.id !== userId) throw new Error('Cloud profile owner did not match.');
+  return toCloudProfile(data, userId);
+}
 
-  if (alreadyMigrated) {
-    return profile;
-  }
+export async function saveProfile(
+  userId: string,
+  patch: ProfilePatch,
+  supabase: ProfileClient | null = getSupabaseClient(),
+): Promise<boolean> {
+  if (!supabase) return false;
 
-  const patch: ProfilePatch = {};
+  // Allow-list editable fields at runtime too; never write billing or identity.
+  const changes: ProfilePatch = {};
+  for (const key of ['onboarding', 'current_mission', 'last_review', 'streak'] as const) {
+    const value = patch[key];
+    if (value !== undefined) Object.assign(changes, { [key]: value });
+  }
+  if (!Object.keys(changes).length) return false;
 
-  if (!profile.onboarding && snapshot.onboarding) {
-    patch.onboarding = snapshot.onboarding;
+  try {
+    const { data, error } = await supabase.from('profiles')
+      .update({ ...changes, updated_at: new Date().toISOString() })
+      .eq('id', userId)
+      .select('id')
+      .maybeSingle();
+    return !error && data?.id === userId;
+  } catch {
+    return false;
   }
-  if (isBlank(profile.current_mission) && snapshot.mission?.trim()) {
-    patch.current_mission = snapshot.mission.trim();
-  }
-  if (isBlank(profile.last_review) && snapshot.review?.trim()) {
-    patch.last_review = snapshot.review.trim();
-  }
-  if ((!profile.streak || profile.streak === 0) && (snapshot.streak ?? 0) > 0) {
-    patch.streak = snapshot.streak;
-  }
-  if (isBlank(profile.name) && snapshot.name?.trim()) {
-    patch.name = snapshot.name.trim();
-  }
-  if (isBlank(profile.email) && user.email) {
-    patch.email = user.email;
-  }
+}
 
-  if (Object.keys(patch).length === 0) {
-    return profile;
-  }
+export async function ensureProfile(
+  user: User,
+  supabase: ProfileClient | null = getSupabaseClient(),
+): Promise<CloudProfile> {
+  if (!supabase) throw new Error('Cloud profile is unavailable.');
+  const existing = await fetchProfile(user.id, supabase);
+  if (existing) return existing;
 
-  const saved = await saveProfile(user.id, patch);
-  return saved ? { ...profile, ...patch } : profile;
+  // Create only after a successful read found no row. Database defaults supply
+  // onboarding, mission, review, streak and entitlement. Do not upsert.
+  const { data, error } = await supabase.from('profiles').insert({
+    id: user.id,
+    email: user.email ?? null,
+    name: displayNameFromUser(user),
+  }).select('*').maybeSingle();
+
+  if (error?.code === '23505') {
+    const concurrentlyCreated = await fetchProfile(user.id, supabase);
+    if (concurrentlyCreated) return concurrentlyCreated;
+  }
+  if (error || !data || data.id !== user.id) throw new Error('Could not create cloud profile.');
+  return toCloudProfile(data, user.id);
 }
 
 export async function recordFocusSession(input: {
+  sessionId: string;
   userId: string;
   mission: string;
   durationSeconds: number;
-  streak: number;
-}): Promise<boolean> {
-  const supabase = getSupabaseClient();
-  if (!supabase) {
+  completedAt: number;
+}, supabase: ProfileClient | null = getSupabaseClient()): Promise<boolean> {
+  if (!supabase) return false;
+
+  try {
+    const { error } = await supabase.from('focus_sessions').insert({
+      id: input.sessionId,
+      user_id: input.userId,
+      mission: input.mission,
+      duration_seconds: input.durationSeconds,
+      completed_at: new Date(input.completedAt).toISOString(),
+    });
+
+    // Existing session IDs must never modify a profile or replay streak writes.
+    if (error) return error.code === '23505';
+    // Workspace saves serialize profile edits separately. A session insert must
+    // not race a newer mission/streak save by rewriting the profile.
+    return true;
+  } catch {
     return false;
   }
+}
 
-  const completedAt = new Date().toISOString();
-  const { error: sessionError } = await supabase.from('focus_sessions').insert({
-    user_id: input.userId,
-    mission: input.mission,
-    duration_seconds: input.durationSeconds,
-    completed_at: completedAt,
+/** RLS applies as well as this explicit owner predicate. Never load another account's history. */
+export async function fetchFocusHistory(userId: string, supabase: ProfileClient | null = getSupabaseClient()): Promise<CompletedFocusSession[]> {
+  if (!supabase) throw new Error('Cloud history is unavailable.');
+  const { data, error } = await supabase.from('focus_sessions')
+    .select('id,user_id,mission,duration_seconds,completed_at').eq('user_id', userId)
+    .order('completed_at', { ascending: false }).limit(HISTORY_LIMIT);
+  if (error) throw new Error('Could not load cloud history.');
+  return (data ?? []).map((row) => {
+    if (row.user_id !== userId) throw new Error('Cloud session owner did not match.');
+    const session = { id: row.id, mission: row.mission ?? 'Deep Work Session', durationSeconds: row.duration_seconds,
+      completedAt: Date.parse(row.completed_at), fullBlock: row.duration_seconds === FOCUS_SECONDS };
+    if (!isCompletedFocusSession(session)) throw new Error('Cloud session was invalid.');
+    return session;
   });
-
-  if (sessionError) {
-    console.warn('Failed to save focus session', sessionError.message);
-    return false;
-  }
-
-  const profileSaved = await saveProfile(input.userId, {
-    streak: input.streak,
-    current_mission: input.mission,
-  });
-
-  return profileSaved;
 }

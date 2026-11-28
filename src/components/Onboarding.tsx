@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { motion } from 'motion/react';
-import { ChevronRight, Sparkles, Target, Check } from 'lucide-react';
+import { ChevronRight, Target, Check } from 'lucide-react';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
 
 interface OnboardingProps {
@@ -51,15 +51,10 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-4">
-          <div className="w-24 h-24 bg-navy-medium rounded-full border border-gold/30 flex items-center justify-center mx-auto shadow-[0_0_30px_rgba(234,179,8,0.1)]">
-            <Sparkles className="text-gold" size={32} />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-5xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-white/40 text-sm uppercase tracking-[0.3em]">MVP setup</p>
-          </div>
-          <p className="text-white/60 text-sm leading-relaxed">
-            Set the basics in under a minute and jump into the dashboard.
+          <img src="./focus-point.png" alt="" width={56} height={56} className="mx-auto" />
+          <h1 className="text-4xl font-semibold tracking-tight">Focus <span className="text-gold">Advantage</span></h1>
+          <p className="text-white/70 text-sm leading-relaxed">
+            Answer three quick questions to set up your focus workspace.
           </p>
         </div>
 

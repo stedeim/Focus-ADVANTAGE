@@ -63,16 +63,16 @@ On a phone, the magic link should return via `focusadvantage://auth/callback`. T
 
 ## Native iOS / Android (Capacitor)
 
-Primary product targets are the phone apps. Stripe checkout stays on the **web paywall only** for now. Apple IAP and Google Play Billing are a later ticket.
+The iOS and Android projects bundle the same Vite build. The app hides Premium purchase prompts and disables Stripe checkout on native; Stripe checkout remains available on web. Apple IAP and Google Play Billing are not implemented. Verify these boundaries on devices before distribution.
 
 ### Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - Same `.env.local` (or CI env) as web — `VITE_*` values are baked in at `npm run build`
-- **Android:** Android Studio (Ladybug / recent) + Android SDK
-- **iOS:** a Mac with Xcode 16+ and CocoaPods. This Linux/CI environment cannot generate a complete `ios/` project.
+- **Android:** Android Studio Otter (2025.2.1) or newer, Android SDK 36 and a Java 21 toolchain
+- **iOS:** a Mac with Xcode 26+ and the iOS SDK. The committed project uses Swift Package Manager, so CocoaPods is not required.
 
-Do **not** set `server.url` to localhost in `capacitor.config.ts` for a release build. That file is production-safe (`webDir: dist`, HTTPS schemes, no live-reload URL).
+Do **not** set `server.url` to localhost in `capacitor.config.ts` for a release build. That file is configured for local assets (`webDir: dist`, Android HTTPS, default Capacitor scheme on iOS and no live-reload URL).
 
 ### Android (in this repo)
 
@@ -97,9 +97,9 @@ Store-ready plist/branding and the Owner TestFlight runbook: **[docs/IOS_TESTFLI
 - Display name: Focus Advantage. Bundle id: `app.focusadvantage`.
 - Custom URL scheme `focusadvantage://` (auth return: `focusadvantage://auth/callback`) is in `ios/App/App/Info.plist`.
 - Open **`ios/App/App.xcodeproj`** (SPM, not CocoaPods). There is no `App.xcworkspace` to open.
-- **Apple IAP is required before a public App Store Premium.** Stripe is web-only.
+- Native purchase prompts and Stripe checkout are disabled; native store billing is not implemented.
 
-On a Mac with Xcode 16+:
+On a Mac with Xcode 26+:
 
 ```bash
 npm install
@@ -163,6 +163,6 @@ Price: `price_1UCrhmIntRZlTVTNuw3xjOEl`.
 
 ### Known blockers (later tickets)
 
-- **Store IAP is not implemented.** Premium on phones still uses the existing Stripe Payment Link. That is fine for TestFlight / Play **internal** testing of the wrap, **not** for App Store production billing. Apple IAP is required before a public App Store Premium. See [docs/IOS_TESTFLIGHT.md](docs/IOS_TESTFLIGHT.md).
+- **Store billing is not implemented.** The native app hides Premium purchase prompts and cannot open Stripe checkout through its upgrade flow. Verify this in device testing. To sell Premium inside the app, implement compliant store billing or an applicable storefront-specific alternative before enabling purchase prompts. See [docs/IOS_TESTFLIGHT.md](docs/IOS_TESTFLIGHT.md).
 - Universal Links / App Links for `https://focus-advantage.vercel.app` are not configured yet. Custom-scheme return (`focusadvantage://`) is the auth path for devices.
 - Live-reload (`server.url` + `cleartext`) is a local-only Capacitor tweak. Never ship it.

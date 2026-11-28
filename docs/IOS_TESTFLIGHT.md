@@ -1,6 +1,6 @@
 # iOS TestFlight runbook (Owner)
 
-This repo is as store-ready as a Linux agent can make it: branding, bundle id, URL scheme, ATS, orientation, status bar, privacy manifest, and placeholder icon/splash. **Signing, Archive, and TestFlight upload still require a Mac + an Apple Developer Program account.** There is no Mac pool on this agent.
+The project includes the Focus Point icon and splash, bundle ID, URL scheme, ATS, orientation, status bar, and privacy manifest. **An archive and TestFlight upload require a Mac and an Apple Developer Program account.**
 
 Capacitor 8 uses Swift Package Manager. Open **`ios/App/App.xcodeproj`**. Do **not** expect `ios/App/App.xcworkspace` (that file exists only if CocoaPods is added later). Xcode’s inner `App.xcodeproj/project.xcworkspace` is not the file you open.
 
@@ -15,21 +15,23 @@ Capacitor 8 uses Swift Package Manager. Open **`ios/App/App.xcodeproj`**. Do **n
 | URL scheme | `focusadvantage://` (magic-link return: `focusadvantage://auth/callback`) |
 | ATS | HTTPS only (`NSAllowsArbitraryLoads` = false). Covers Supabase (`*.supabase.co`) and Stripe (`buy.stripe.com`) |
 | iPhone orientation | Portrait |
-| Status bar | Light content on `#050B15` |
+| Status bar | Light content on `#091321` |
 | Encryption export | `ITSAppUsesNonExemptEncryption` = false (HTTPS only) |
 | Team / signing | **Empty — you set this in Xcode** |
 
 Associated Domains / Universal Links are **not** enabled. Native auth uses the custom scheme above. Enabling `applinks:` without a hosted `apple-app-site-association` file does nothing useful; add it later on a Mac after the AASA file is live on `focus-advantage.vercel.app` (or `focusadvantage.io` / `focusadvantage.app`).
 
-## Billing warning (read this first)
+## Premium on iPhone and web
 
-**Apple In-App Purchase is required before a public App Store release of Premium.** Stripe Checkout / Payment Links are **web-only**. TestFlight *internal* testing of the wrap can still open the existing Stripe paywall in Safari; App Review will reject Guideline 3.1.1 if iOS users pay for Premium through Stripe. Do **not** implement Apple IAP in this pass. Do **not** submit the app for App Store review until IAP exists.
+The app uses StoreKit on iPhone and Stripe on the web. Both purchase paths can activate Premium for the same signed-in account. The iPhone purchase controls require a monthly App Store product ID in the build. Use a separate backend for Apple sandbox and Stripe test transactions. See [account service configuration](ACCOUNT_EMAIL_DEPLOYMENT.md#iphone-and-web-premium) for the server configuration and acceptance tests.
+
+The Apple Account Holder reviews any Apple Developer Program agreement and completes the Paid Apps Agreement, banking and tax requirements in App Store Connect. The Paid Apps Agreement must show **Active** before testing real product metadata in Apple's sandbox. [Apple's In-App Purchase setup guide](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/overview-for-configuring-in-app-purchases/)
 
 ## Owner steps
 
 ### 1. Mac prerequisites
 
-1. Install **Xcode 16+** from the Mac App Store, then open it once and accept the license.
+1. Install **Xcode 26+** with the iOS 26 SDK or later, then open it once and accept the license. See [Apple’s upload requirements](https://developer.apple.com/news/upcoming-requirements/?id=04282026a).
 2. Install the iOS platform: Xcode → Settings → Platforms → iOS.
 3. Join / sign in to the [Apple Developer Program](https://developer.apple.com/programs/) ($99/year) with the account that will own `app.focusadvantage`.
 4. In a terminal: `xcode-select -p` should print an Xcode path. `sudo xcodebuild -license accept` if prompted.
@@ -40,7 +42,7 @@ CocoaPods is **not** required.
 
 1. [Certificates, Identifiers & Profiles → Identifiers](https://developer.apple.com/account/resources/identifiers/list) → **+** → App IDs → App.
 2. Description: `Focus Advantage`. Bundle ID: **Explicit** `app.focusadvantage`.
-3. Capabilities for now: none required (no Push, no Associated Domains, no IAP until that ticket).
+3. Confirm that In-App Purchase is available for the explicit App ID. Push and Associated Domains are outside this setup.
 4. Register.
 
 ### 3. App Store Connect app record
@@ -48,8 +50,8 @@ CocoaPods is **not** required.
 1. [App Store Connect](https://appstoreconnect.apple.com/) → My Apps → **+** → New App.
 2. Platform: iOS. Name: **Focus Advantage**. Primary language: English (U.S.).
 3. Bundle ID: `app.focusadvantage`. SKU: e.g. `focus-advantage-ios`. User Access: Full Access.
-4. Complete the Paid Apps / banking / tax forms if you have not (needed before IAP; not needed for a free TestFlight binary).
-5. Skip IAP product setup. Skip store screenshots until you are ready for App Review.
+4. In **Business**, verify that the Paid Apps Agreement shows **Active**.
+5. In the Focus Advantage app record, open **Subscriptions**. Create or reuse the Premium subscription group and configure its one-month auto-renewable product, localized name and description, availability, and price. Use the exact same product identifier in the intended build and test backend.
 
 ### 4. Build web assets into the iOS project
 
@@ -62,7 +64,7 @@ npm install
 npm run cap:sync             # vite build + npx cap sync
 ```
 
-Do **not** set `server.url` in `capacitor.config.ts`. That would point the binary at localhost.
+Leave `server.url` unset so the binary loads bundled web assets. Leave the iOS local scheme at Capacitor’s default; `focusadvantage://auth/callback` is a separate system deep link.
 
 Optional: `npm run cap:ios` also opens Xcode after sync.
 
@@ -89,9 +91,9 @@ If Apple still asks export-compliance on first upload, answer **No** for the cur
 1. TestFlight → Internal Testing → create a group (e.g. `Owner`).
 2. Add App Store Connect Users (they must be Users in ASC with at least Developer or Marketing).
 3. Add the processed build to the group. Testers install **TestFlight** from the App Store, then install Focus Advantage.
-4. Smoke-check: launch splash (`#050B15`), onboarding, guest dashboard, magic-link return via `focusadvantage://auth/callback` (keep the app installed; open the email **on the phone**).
+4. Smoke-check the Focus Point splash, onboarding, guest dashboard, and magic-link return via `focusadvantage://auth/callback` (keep the app installed and open the email **on the phone**).
 
-External TestFlight / public App Store: not this ticket. External testing needs Beta App Review; public Premium needs Apple IAP.
+For the Premium test build, complete a sandbox purchase, restore it, and verify Premium on the web with the same account. Repeat in the reverse direction with a Stripe test subscription, then test Apple cancellation, expiry and refund. External TestFlight requires Beta App Review. Public distribution requires a separate release decision and App Review.
 
 ### 8. Next upload
 
@@ -116,6 +118,5 @@ Do not add the entitlement in git until step 1 is live.
 - Creating the ASC app record and TestFlight group
 - Device / simulator run and magic-link email on a real iPhone
 - Associated Domains entitlement + AASA file on the web host
-- Apple IAP products, Paid Apps agreement, and replacing Stripe on iOS before App Review
+- Verify native purchase prompts and checkout remain disabled for App Review unless compliant billing is implemented; Paid Apps agreement and products if using Apple IAP
 - App Store listing assets (screenshots, description, privacy policy URL, age rating)
-- Replacing the placeholder icon/splash in `resources/` if you want a designed mark (`resources/icon.png` 1024², `resources/splash.png` 2732², both `#050B15`)

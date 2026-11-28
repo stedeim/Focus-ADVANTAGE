@@ -1,9 +1,32 @@
 # Edge Function JWT settings. Stripe cannot send a Supabase JWT, so the webhook
-# must be invoked with verify_jwt = false. billing-status stays false so the
-# existing web client (email body, optional user JWT) can call it.
+# must be invoked with verify_jwt = false. billing-status and premium-tools
+# verify the bearer through Supabase Auth inside their handlers.
 
 [functions.stripe-webhook]
 verify_jwt = false
 
 [functions.billing-status]
+verify_jwt = false
+
+[functions.account-actions]
+verify_jwt = false
+# account-actions explicitly verifies each caller JWT and email with Supabase Auth.
+
+[functions.notification-worker]
+verify_jwt = false
+# Worker requires its dedicated bearer secret and is disabled by default.
+
+[functions.email-unsubscribe]
+verify_jwt = false
+# Scoped HMAC link, GET confirmation + POST opt-out.
+
+[functions.email-events]
+verify_jwt = false
+# Verified with the Resend/Svix raw-body webhook signature.
+
+[functions.apple-purchase]
+verify_jwt = false
+# The function verifies the user with Supabase Auth before checking with Apple.
+
+[functions.premium-tools]
 verify_jwt = false

@@ -1,6 +1,7 @@
 import {StrictMode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
+import {AppErrorBoundary} from './components/AppErrorBoundary';
 import {bootstrapNativeShell, hideNativeSplash} from './lib/nativeShell';
 import './index.css';
 
@@ -13,7 +14,7 @@ if (!root) {
 void bootstrapNativeShell().finally(() => {
   createRoot(root).render(
     <StrictMode>
-      <App />
+      <AppErrorBoundary><App /></AppErrorBoundary>
     </StrictMode>,
   );
   void hideNativeSplash();
