@@ -2,7 +2,7 @@ import React from 'react';
 import { Mail } from 'lucide-react';
 import {
   LEGAL_ROUTES,
-  OPERATOR_LOCATION,
+  OPERATOR_ADDRESS,
   OPERATOR_NAME,
   SITE_URL,
   SUPPORT_EMAIL,
@@ -52,7 +52,7 @@ export const SupportPage: React.FC = () => {
 
       <LegalSection title="Operator">
         <p>
-          {OPERATOR_NAME} · {OPERATOR_LOCATION}
+          {OPERATOR_NAME} · {OPERATOR_ADDRESS}
           <br />
           <a href={SITE_URL} className="text-gold hover:underline" target="_blank" rel="noreferrer">
             {SITE_URL}

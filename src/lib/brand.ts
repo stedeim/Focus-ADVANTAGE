@@ -1,9 +1,10 @@
 export const BRAND_NAME = 'Focus Advantage';
-export const SUPPORT_EMAIL = 'stedeim@gmail.com';
+export const SUPPORT_EMAIL = 'hello@focusadvantage.io';
 export const SITE_URL = 'https://focusadvantage.io';
-export const OPERATOR_NAME = 'Deimira Baidoo';
-export const OPERATOR_LOCATION = 'Calgary, Alberta, Canada';
-export const LEGAL_UPDATED = 'September 9, 2026';
+export const OPERATOR_NAME = 'Melcom Technologies Ltd.';
+export const OPERATOR_ADDRESS = 'Unit 317, 2116 27 Avenue NE, Calgary AB T2E 7A6';
+/** Placeholder on purpose. Replace with the deploy date when the pages go live. */
+export const LEGAL_LAST_UPDATED = '[LAST UPDATED: set at deploy]';
 
 export const SUPPORT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Focus Advantage support')}`;
 export const DELETE_ACCOUNT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Focus Advantage account')}`;

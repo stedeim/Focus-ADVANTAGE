@@ -1,8 +1,8 @@
 import React from 'react';
 import {
-  LEGAL_UPDATED,
+  LEGAL_LAST_UPDATED,
   LEGAL_ROUTES,
-  OPERATOR_LOCATION,
+  OPERATOR_ADDRESS,
   OPERATOR_NAME,
   SITE_URL,
   SUPPORT_EMAIL,
@@ -12,10 +12,10 @@ import { LegalSection, LegalShell } from '../components/LegalShell';
 
 export const TermsPage: React.FC = () => {
   return (
-    <LegalShell title="Terms of Service" updated={LEGAL_UPDATED}>
+    <LegalShell title="Terms of Service" updated={LEGAL_LAST_UPDATED}>
       <p>
         These terms are the rules for using Focus Advantage, the productivity app operated by{' '}
-        {OPERATOR_NAME} in {OPERATOR_LOCATION}. By using the app or{' '}
+        {OPERATOR_NAME}, {OPERATOR_ADDRESS}. By using the app or{' '}
         <a href={SITE_URL} className="text-gold hover:underline" target="_blank" rel="noreferrer">
           {SITE_URL}
         </a>
@@ -90,7 +90,7 @@ export const TermsPage: React.FC = () => {
 
       <LegalSection title="Contact">
         <p>
-          Questions about these terms: {OPERATOR_NAME}, {OPERATOR_LOCATION}. Email{' '}
+          Questions about these terms: {OPERATOR_NAME}, {OPERATOR_ADDRESS}. Email{' '}
           <a href={`mailto:${SUPPORT_EMAIL}`} className="text-gold hover:underline">
             {SUPPORT_EMAIL}
           </a>

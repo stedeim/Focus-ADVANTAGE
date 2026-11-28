@@ -1,8 +1,8 @@
 import React from 'react';
 import {
-  LEGAL_UPDATED,
+  LEGAL_LAST_UPDATED,
   LEGAL_ROUTES,
-  OPERATOR_LOCATION,
+  OPERATOR_ADDRESS,
   OPERATOR_NAME,
   SITE_URL,
   SUPPORT_EMAIL,
@@ -12,7 +12,7 @@ import { LegalSection, LegalShell } from '../components/LegalShell';
 
 export const PrivacyPage: React.FC = () => {
   return (
-    <LegalShell title="Privacy Policy" updated={LEGAL_UPDATED}>
+    <LegalShell title="Privacy Policy" updated={LEGAL_LAST_UPDATED}>
       <p>
         This policy explains what Focus Advantage collects, why we collect it, and how you can ask us
         to change or delete it. It is written in plain language. It is not a substitute for legal advice.
@@ -20,7 +20,7 @@ export const PrivacyPage: React.FC = () => {
 
       <LegalSection title="Who we are">
         <p>
-          Focus Advantage is a productivity app operated by {OPERATOR_NAME} in {OPERATOR_LOCATION}.
+          Focus Advantage is a productivity app operated by {OPERATOR_NAME}, {OPERATOR_ADDRESS}.
           The public website is{' '}
           <a href={SITE_URL} className="text-gold hover:underline" target="_blank" rel="noreferrer">
             {SITE_URL}

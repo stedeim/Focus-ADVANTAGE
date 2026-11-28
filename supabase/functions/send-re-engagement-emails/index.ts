@@ -38,7 +38,7 @@ const getHtmlTemplate = (templateId: string, data: any, trackingId: string) => {
             ${content}
           </div>
           <div class="footer">
-            <p>Focus Advantage · Deimira Baidoo · Calgary, Alberta, Canada · stedeim@gmail.com</p>
+            <p>Focus Advantage · Melcom Technologies Ltd. · Unit 317, 2116 27 Avenue NE, Calgary AB T2E 7A6 · hello@focusadvantage.io</p>
             <p><a href="${unsubscribeLink}" style="color: #999;">Unsubscribe</a> from these notifications.</p>
           </div>
         </div>
