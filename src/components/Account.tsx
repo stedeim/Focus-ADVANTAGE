@@ -1,3 +1,4 @@
+import { LEGAL_ROUTES, SITE_URL, SUPPORT_EMAIL } from '../lib/brand';
 import { AppleSubscription } from './AppleSubscription';
 import { iosPurchasesEnabled } from '../services/applePurchase';
 import { useState } from 'react';
@@ -44,9 +45,11 @@ export function Account(props: Props) {
     </div>
     {props.userId && iosPurchasesEnabled() && <AppleSubscription accountId={props.userId} premium={props.premium} onRefresh={props.onRefreshPremium} />}
     {props.userId && <AccountServices key={props.userId} userId={props.userId} onDeleted={props.onDeleted} />}
-    <nav aria-label="Help and legal" className="flex gap-4 flex-wrap text-sm underline text-white/60">
-      {/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(import.meta.env.VITE_SUPPORT_EMAIL || '') && <a href={`mailto:${import.meta.env.VITE_SUPPORT_EMAIL}`}>Contact support</a>}
-      {[['Privacy policy', import.meta.env.VITE_PRIVACY_URL], ['Terms', import.meta.env.VITE_TERMS_URL]].map(([label, url]) =>
+    <nav aria-label="Help and legal" className="flex gap-4 flex-wrap text-sm underline text-white/70">
+      <a href={`mailto:${/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(import.meta.env.VITE_SUPPORT_EMAIL || '') ? import.meta.env.VITE_SUPPORT_EMAIL : SUPPORT_EMAIL}`}>Contact support</a>
+      {[['Privacy policy', import.meta.env.VITE_PRIVACY_URL || `${SITE_URL}${LEGAL_ROUTES.privacy}`],
+        ['Terms', import.meta.env.VITE_TERMS_URL || `${SITE_URL}${LEGAL_ROUTES.terms}`],
+        ['Delete account help', `${SITE_URL}${LEGAL_ROUTES.deleteAccount}`]].map(([label, url]) =>
         url?.startsWith('https://') ? <a key={label} href={url} target="_blank" rel="noreferrer">{label}</a> : null)}
     </nav>
     <div className="border-t border-white/10 pt-5 text-sm text-white/60 space-y-2">

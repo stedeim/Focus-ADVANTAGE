@@ -24,6 +24,12 @@ import { focusStorageKey } from './lib/focusSession';
 import { getSupabaseClient } from './lib/supabaseClient';
 import { hasLegacyGuestDraft, restoreLegacyGuestDraft, workspaceKey } from './lib/workspaceStore';
 import { premiumWorkspaceKey } from './lib/premiumWorkspace';
+import { useAppPath } from './hooks/useAppPath';
+import { LEGAL_ROUTES } from './lib/brand';
+import { PrivacyPage } from './pages/PrivacyPage';
+import { TermsPage } from './pages/TermsPage';
+import { SupportPage } from './pages/SupportPage';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
 import { applyAndSaveFocusSession } from './lib/gamificationStore';
 
 const PremiumTools = lazy(() => import('./components/PremiumTools'));
@@ -34,6 +40,7 @@ export default function App() {
   const { ready: sessionReady, user: cloudUser, configured: supabaseConfigured, signOut } = useSupabaseSession();
   const workspace = useWorkspace(cloudUser, sessionReady);
   const { owner, data } = workspace;
+  const path = useAppPath();
   const latestOwner = useRef(owner);
   latestOwner.current = owner;
   const [guestEnabled, setGuestEnabled] = useState(() => readBoolean(GUEST_MODE_KEY));
@@ -189,6 +196,12 @@ export default function App() {
       }
     } catch { if (latestOwner.current === checkoutOwner) setBillingActionError('Checkout is unavailable right now. Please try again later.'); }
   };
+
+  // Public pages (store listing and Play deletion URL) never wait on sign-in.
+  if (path === LEGAL_ROUTES.privacy) return <PrivacyPage />;
+  if (path === LEGAL_ROUTES.terms) return <TermsPage />;
+  if (path === LEGAL_ROUTES.support) return <SupportPage />;
+  if (path === LEGAL_ROUTES.deleteAccount) return <DeleteAccountPage />;
 
   if (!sessionReady || workspace.phase === 'loading') return (
     <div className="min-h-screen bg-navy-dark text-white flex flex-col items-center justify-center gap-3 p-6">
