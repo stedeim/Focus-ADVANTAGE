@@ -27,7 +27,7 @@ export const PrivacyPage: React.FC = () => (
         <li><strong>Premium tools.</strong> If you use Premium tools, the planner, review and tool entries you save.</li>
         <li><strong>On your device.</strong> Guest progress stays on your device and is not sent to us.</li>
       </ul>
-      <p>We do not collect your location, contacts, photos or microphone. We do not run advertising or analytics trackers in the app.</p>
+      <p>We do not collect your location, contacts, photos or microphone, and the app has no advertising trackers.</p>
     </LegalSection>
 
     <LegalSection title="How we use it">
