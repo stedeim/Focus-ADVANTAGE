@@ -1,0 +1,7 @@
+{
+  "version": "5",
+  "remote": {
+    "https://esm.sh/@supabase/supabase-js@2.115.0": "f4e488ef8059a64be766b58feb4d6a18aa812038fdcf9c7c916efbdf26ab9585",
+    "https://esm.sh/svix@2.10.0": "8ee1cea0d0306271e27fbb18ae3df2b8485849342c167a13d5b5336847d3ff43"
+  }
+}

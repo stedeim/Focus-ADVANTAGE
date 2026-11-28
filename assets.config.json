@@ -1,0 +1,13 @@
+{
+  "assetPath": "resources",
+  "iconBackgroundColor": "#050B15",
+  "iconBackgroundColorDark": "#050B15",
+  "splashBackgroundColor": "#050B15",
+  "splashBackgroundColorDark": "#050B15",
+  "icon": {
+    "source": "resources/icon.png"
+  },
+  "splash": {
+    "source": "resources/splash.png"
+  }
+}

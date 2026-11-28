@@ -1,8 +1,10 @@
+import { isNativeAuthCallback } from './authCallback';
 import { Capacitor } from '@capacitor/core';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/$/, '') || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+const buildEnv = import.meta.env;
+const supabaseUrl = buildEnv?.VITE_SUPABASE_URL?.trim().replace(/\/$/, '') || '';
+const supabaseAnonKey = buildEnv?.VITE_SUPABASE_ANON_KEY?.trim() || '';
 
 export const SUPABASE_CONFIG_MESSAGE =
   'Cloud sign-in is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY, or continue as a guest.';
@@ -12,6 +14,12 @@ export const NATIVE_AUTH_REDIRECT = 'focusadvantage://auth/callback';
 let client: SupabaseClient | null = null;
 let missingConfigWarned = false;
 let lastHandledAuthUrl = '';
+let authCallbackFailed = false;
+export const hasAuthCallbackError = () => authCallbackFailed;
+const reportAuthCallbackError = () => {
+  authCallbackFailed = true;
+  window.dispatchEvent(new Event('focus-auth-error'));
+};
 
 export const isSupabaseConfigured = () => Boolean(supabaseUrl && supabaseAnonKey);
 
@@ -20,7 +28,7 @@ export const getAuthRedirectUrl = () => {
     return NATIVE_AUTH_REDIRECT;
   }
 
-  const configured = import.meta.env.VITE_APP_URL?.trim();
+  const configured = buildEnv?.VITE_APP_URL?.trim();
   return (configured || window.location.origin).replace(/\/$/, '');
 };
 
@@ -51,12 +59,17 @@ const parseAuthParams = (url: string) => {
 };
 
 export const handleNativeAuthUrl = async (url: string) => {
-  if (!url || url === lastHandledAuthUrl) {
+  if (!isNativeAuthCallback(url) || url === lastHandledAuthUrl) {
     return;
   }
 
   const supabase = getSupabaseClient();
   if (!supabase) {
+    return;
+  }
+  const callback = new URL(url);
+  if (callback.searchParams.has('error') || new URLSearchParams(callback.hash.slice(1)).has('error')) {
+    reportAuthCallbackError();
     return;
   }
 
@@ -66,12 +79,14 @@ export const handleNativeAuthUrl = async (url: string) => {
   }
 
   lastHandledAuthUrl = url;
+  authCallbackFailed = false;
 
   try {
     if (code) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) {
-        console.warn('Magic-link code exchange failed', error.message);
+        lastHandledAuthUrl = '';
+        reportAuthCallbackError();
       }
       return;
     }
@@ -81,10 +96,12 @@ export const handleNativeAuthUrl = async (url: string) => {
       refresh_token: refreshToken!,
     });
     if (error) {
-      console.warn('Magic-link session restore failed', error.message);
+      lastHandledAuthUrl = '';
+      reportAuthCallbackError();
     }
   } catch (error) {
-    console.warn('Failed to handle native auth URL', error);
+    lastHandledAuthUrl = '';
+    reportAuthCallbackError();
   }
 };
 
@@ -130,13 +147,13 @@ export const sendMagicLink = async (email: string, name?: string) => {
   return { error: error?.message ?? null };
 };
 
-export const signOutSupabase = async () => {
-  const supabase = getSupabaseClient();
+export const signOutSupabase = async (supabase: SupabaseClient | null = getSupabaseClient()) => {
   if (!supabase) {
     return;
   }
 
-  await supabase.auth.signOut();
+  const { error } = await supabase.auth.signOut();
+  if (error) throw error;
 };
 
 export const displayNameFromUser = (user: User, fallback = '') => {

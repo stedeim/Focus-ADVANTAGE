@@ -1,9 +1,11 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts"
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2"
+import { resolveSafeRedirect } from "./safeRedirect.ts"
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')
+const APP_URL = Deno.env.get('APP_URL')
 
 const supabase = createClient(SUPABASE_URL!, SUPABASE_SERVICE_ROLE_KEY!)
 
@@ -42,7 +44,8 @@ serve(async (req) => {
         .eq('tracking_id', trackingId)
         .is('clicked_at', null) // Only track first click
 
-      return Response.redirect(redirectUrl || '/', 302)
+      // Allowlisted destinations only; anything else goes to the app home.
+      return Response.redirect(resolveSafeRedirect(redirectUrl, { appUrl: APP_URL }), 302)
     }
 
     return new Response('Invalid tracking type', { status: 400 })

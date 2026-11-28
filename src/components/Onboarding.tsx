@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { motion } from 'motion/react';
-import { ChevronRight, Sparkles, Target, Check } from 'lucide-react';
+import { motion, useReducedMotion } from 'motion/react';
+import { MascotSlot } from './mascot/MascotSlot';
+import { ChevronRight, Target, Check } from 'lucide-react';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
+import { LegalFooter } from './LegalFooter';
 
 interface OnboardingProps {
   onComplete: (answers: OnboardingAnswers) => void;
@@ -25,6 +27,7 @@ const CAPACITIES: { id: FocusCapacity; label: string }[] = [
 ];
 
 export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
+  const reduceMotion = useReducedMotion();
   const [workType, setWorkType] = useState<WorkType>('corporate');
   const [capacity, setCapacity] = useState<FocusCapacity>('20-30');
   const [goal, setGoal] = useState('');
@@ -42,24 +45,20 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
   const canFinish = goal.trim().length > 0;
 
   return (
-    <div className="min-h-screen bg-navy-dark text-white flex items-center justify-center p-6 relative overflow-hidden">
+    <div className="min-h-screen bg-navy-dark text-white flex items-start sm:items-center justify-center p-6 py-10 relative overflow-y-auto overflow-x-hidden">
       <div className="atmosphere" />
 
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
+        transition={reduceMotion ? { duration: 0 } : undefined}
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-4">
-          <div className="w-24 h-24 bg-navy-medium rounded-full border border-gold/30 flex items-center justify-center mx-auto shadow-[0_0_30px_rgba(234,179,8,0.1)]">
-            <Sparkles className="text-gold" size={32} />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-5xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-white/40 text-sm uppercase tracking-[0.3em]">MVP setup</p>
-          </div>
-          <p className="text-white/60 text-sm leading-relaxed">
-            Set the basics in under a minute and jump into the dashboard.
+          <div className="flex justify-center" aria-hidden="true"><MascotSlot state="idle" size={120} /></div>
+          <h1 className="text-4xl font-semibold tracking-tight">Focus <span className="text-gold">Advantage</span></h1>
+          <p className="text-white/70 text-sm leading-relaxed">
+            Answer three quick questions to set up your focus workspace.
           </p>
         </div>
 
@@ -136,6 +135,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           <Check size={14} />
           <span>Only the essentials</span>
         </div>
+
+        <LegalFooter className="pt-2" />
       </motion.div>
     </div>
   );

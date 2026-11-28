@@ -1,365 +1,282 @@
-/**
- * @license
- * SPDX-License-Identifier: Apache-2.0
- */
-
-import { useEffect, useRef, useState } from 'react';
-import { Layout } from './components/Layout';
+import { App as CapacitorApp } from '@capacitor/app';
+import { iosPurchasesEnabled, syncApplePurchases } from './services/applePurchase';
+/** @license SPDX-License-Identifier: Apache-2.0 */
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Layout, type AppTab } from './components/Layout';
+import { Brand } from './components/Brand';
 import { FocusTimer } from './components/FocusTimer';
 import { Dashboard } from './components/Dashboard';
 import { Onboarding } from './components/Onboarding';
 import { Auth } from './components/Auth';
+import { Account } from './components/Account';
+import { AppleSubscription } from './components/AppleSubscription';
 import { Paywall } from './components/Paywall';
-import { OnboardingAnswers } from './types/onboarding';
-import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { pollBillingStatus } from './services/billing';
+import { usePremiumAccess } from './hooks/usePremiumAccess';
+import { accountAction } from './services/account';
+import { useFocusCloud } from './hooks/useFocusCloud';
+import { useFocusSession } from './hooks/useFocusSession';
+import { useWorkspace } from './hooks/useWorkspace';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
-import { displayNameFromUser } from './lib/supabaseClient';
-import {
-  STORAGE_KEYS,
-  cloudMigratedKey,
-  readBoolean,
-  readOnboardingAnswers,
-  readStoredUser,
-  readStreak,
-  readString,
-  writeBoolean,
-  writeJson,
-  writeString,
-} from './lib/localStore';
-import { migrateLocalToCloud, recordFocusSession, saveProfile } from './services/cloudProfile';
+import type { CompletedFocusSession } from './lib/focusSession';
+import { isNativeApp } from './lib/nativeShell';
+import { readBoolean, writeBoolean } from './lib/localStore';
+import { focusStorageKey } from './lib/focusSession';
+import { getSupabaseClient } from './lib/supabaseClient';
+import { hasLegacyGuestDraft, restoreLegacyGuestDraft, workspaceKey } from './lib/workspaceStore';
+import { premiumWorkspaceKey } from './lib/premiumWorkspace';
+import { useAppPath } from './hooks/useAppPath';
+import { LEGAL_ROUTES } from './lib/brand';
+import { PrivacyPage } from './pages/PrivacyPage';
+import { TermsPage } from './pages/TermsPage';
+import { SupportPage } from './pages/SupportPage';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
+import { applyAndSaveFocusSession } from './lib/gamificationStore';
 
-type TabId = 'dashboard' | 'timer';
-
-const GUEST_USER = { email: 'guest@focusadvantage.app', name: 'Guest User' };
+const PremiumTools = lazy(() => import('./components/PremiumTools'));
+const GUEST_MODE_KEY = 'focus_guest_mode_v2';
+const promptedKey = (owner: string) => `focus_paywall_prompted_v2:${encodeURIComponent(owner)}`;
 
 export default function App() {
   const { ready: sessionReady, user: cloudUser, configured: supabaseConfigured, signOut } = useSupabaseSession();
-  const [activeTab, setActiveTab] = useState<TabId>('dashboard');
-  const [onboarded, setOnboarded] = useState(() => readBoolean(STORAGE_KEYS.onboarded));
-  const [authenticated, setAuthenticated] = useState(() => readBoolean(STORAGE_KEYS.guest));
-  const [isGuest, setIsGuest] = useState(() => readBoolean(STORAGE_KEYS.guest));
-  const [currentMission, setCurrentMission] = useState(() => readString(STORAGE_KEYS.currentMission));
-  const [reviewNote, setReviewNote] = useState(() => readString(STORAGE_KEYS.lastReview));
-  const [streak, setStreak] = useState(() => readStreak());
-  const [pendingPaywall, setPendingPaywall] = useState(false);
+  const workspace = useWorkspace(cloudUser, sessionReady);
+  const { owner, data } = workspace;
+  const path = useAppPath();
+  const latestOwner = useRef(owner);
+  latestOwner.current = owner;
+  const [guestEnabled, setGuestEnabled] = useState(() => readBoolean(GUEST_MODE_KEY));
+  const [activeTab, setActiveTab] = useState<AppTab>(() => new URLSearchParams(window.location.search).get('tab') === 'account' ? 'account' : 'dashboard');
   const [showPaywall, setShowPaywall] = useState(false);
-  const [isPremium, setIsPremium] = useState(() => readBoolean(STORAGE_KEYS.premium));
-  const [hasPromptedPaywall, setHasPromptedPaywall] = useState(() => readBoolean(STORAGE_KEYS.paywallPrompted));
-  const [userEmail, setUserEmail] = useState(() => readStoredUser()?.email || '');
-  const [userName, setUserName] = useState(() => readStoredUser()?.name || '');
+  const resumeUpgrade = useRef(false);
+  const [pendingPaywall, setPendingPaywall] = useState(false);
+  const [prompted, setPrompted] = useState({ owner: '', value: false });
   const [billingRefreshToken, setBillingRefreshToken] = useState(0);
   const [awaitingCheckout, setAwaitingCheckout] = useState(false);
-  const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
-  const hydrateRequest = useRef(0);
+  const [signOutError, setSignOutError] = useState(false);
+  const [billingActionError, setBillingActionError] = useState('');
+  const [legacyDismissed, setLegacyDismissed] = useState(false);
+  const [mascotCelebrate, setMascotCelebrate] = useState(false);
+  const nativeApp = isNativeApp();
+  const isGuest = !cloudUser;
+  const authenticated = Boolean(cloudUser) || guestEnabled;
+  // No legacy local flag or client-writable profile field can grant Premium.
+  const applePurchases = iosPurchasesEnabled();
+  const userId = cloudUser?.id;
+  const hasPromptedPaywall = prompted.owner === owner && prompted.value;
+  const userEmail = cloudUser?.email?.trim().toLowerCase() || '';
+  const isPremium = usePremiumAccess(cloudUser ? owner : null, userEmail, sessionReady, billingRefreshToken, awaitingCheckout);
+  const visibleTab = activeTab === 'premium' && !isPremium ? 'dashboard' : activeTab;
 
-  const cloudPending = Boolean(cloudUser && hydratedUserId !== cloudUser.id);
+  useEffect(() => {
+    if (isPremium) setShowPaywall(false);
+  }, [isPremium]);
+
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    const refreshPremium = () => {
+      if (!cancelled) setBillingRefreshToken((value) => value + 1);
+    };
+    const onReturn = () => {
+      refreshPremium();
+      if (applePurchases) void syncApplePurchases(userId).then((synced) => {
+        if (synced) refreshPremium();
+      }).catch(() => undefined);
+    };
+    const onVisible = () => { if (document.visibilityState === 'visible') onReturn(); };
+    const listener = nativeApp ? CapacitorApp.addListener('appStateChange', ({ isActive }) => { if (isActive) onReturn(); }) : null;
+    document.addEventListener('visibilitychange', onVisible);
+    if (applePurchases) onReturn();
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+      void listener?.then(handle => handle.remove()).catch(() => undefined);
+    };
+  }, [userId, nativeApp, applePurchases]);
+
+  useEffect(() => {
+    setActiveTab(new URLSearchParams(window.location.search).get('tab') === 'account' ? 'account' : 'dashboard');
+    setMascotCelebrate(false);
+    setShowPaywall(Boolean(cloudUser) && resumeUpgrade.current);
+    if (cloudUser) resumeUpgrade.current = false;
+    setPendingPaywall(false);
+    setPrompted({ owner, value: readBoolean(promptedKey(owner)) });
+    setSignOutError(false);
+    if (cloudUser) {
+      setGuestEnabled(false);
+      writeBoolean(GUEST_MODE_KEY, false);
+    }
+  }, [owner]);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const billingSuccess = params.get('billing') === 'success';
-
-    if (billingSuccess) {
-      setHasPromptedPaywall(true);
-      setAwaitingCheckout(true);
-      setBillingRefreshToken((value) => value + 1);
-      writeBoolean(STORAGE_KEYS.paywallPrompted, true);
-
-      const next = new URL(window.location.href);
-      next.searchParams.delete('billing');
-      window.history.replaceState({}, '', `${next.pathname}${next.search}${next.hash}`);
-    }
+    if (params.get('billing') !== 'success') return;
+    setAwaitingCheckout(true);
+    setBillingRefreshToken((value) => value + 1);
+    const next = new URL(window.location.href);
+    next.searchParams.delete('billing');
+    window.history.replaceState({}, '', `${next.pathname}${next.search}${next.hash}`);
   }, []);
 
-  useEffect(() => {
-    if (!sessionReady) {
-      return;
+  const handleSessionComplete = (session: CompletedFocusSession) => {
+    const nextStreak = data.streak + (session.fullBlock ? 1 : 0);
+    workspace.update({ streak: nextStreak });
+    if (owner) {
+      try {
+        const outcome = applyAndSaveFocusSession(owner, session);
+        // Celebrate only after a kept day or level-up (this handler returns the user to the dashboard).
+        if (outcome.firstKeptToday || outcome.levelUp) setMascotCelebrate(true);
+      } catch { /* gamification must not block session completion */ }
     }
-
-    if (!cloudUser) {
-      setHydratedUserId(null);
-      const guest = readBoolean(STORAGE_KEYS.guest);
-      setIsGuest(guest);
-      setAuthenticated(guest);
-      return;
-    }
-
-    if (hydratedUserId === cloudUser.id) {
-      return;
-    }
-
-    const requestId = ++hydrateRequest.current;
-    const user = cloudUser;
-
-    const hydrate = async () => {
-      const localUser = readStoredUser();
-      const profile = await migrateLocalToCloud(
-        user,
-        {
-          name: localUser?.name,
-          onboarding: readOnboardingAnswers(),
-          mission: readString(STORAGE_KEYS.currentMission),
-          review: readString(STORAGE_KEYS.lastReview),
-          streak: readStreak(),
-        },
-        readBoolean(cloudMigratedKey(user.id)),
-      );
-
-      writeBoolean(cloudMigratedKey(user.id), true);
-
-      if (hydrateRequest.current !== requestId) {
-        return;
-      }
-
-      const email = (profile?.email || user.email || '').trim().toLowerCase();
-      const name = profile?.name || displayNameFromUser(user, localUser?.name || '');
-
-      setAuthenticated(true);
-      setIsGuest(false);
-      setUserEmail(email);
-      setUserName(name);
-      writeBoolean(STORAGE_KEYS.authenticated, true);
-      writeBoolean(STORAGE_KEYS.guest, false);
-      writeJson(STORAGE_KEYS.user, { email, name });
-
-      if (profile?.onboarding) {
-        setOnboarded(true);
-        writeBoolean(STORAGE_KEYS.onboarded, true);
-        writeJson(STORAGE_KEYS.onboarding, profile.onboarding);
-      }
-
-      if (typeof profile?.current_mission === 'string') {
-        setCurrentMission(profile.current_mission);
-        writeString(STORAGE_KEYS.currentMission, profile.current_mission);
-      }
-
-      if (typeof profile?.last_review === 'string') {
-        setReviewNote(profile.last_review);
-        writeString(STORAGE_KEYS.lastReview, profile.last_review);
-      }
-
-      if (typeof profile?.streak === 'number') {
-        setStreak(profile.streak);
-        writeString(STORAGE_KEYS.streak, String(profile.streak));
-      }
-
-      if (profile?.premium_active) {
-        setIsPremium(true);
-        writeBoolean(STORAGE_KEYS.premium, true);
-      }
-
-      setHydratedUserId(user.id);
-    };
-
-    void hydrate();
-  }, [cloudUser, hydratedUserId, sessionReady]);
-
-  useEffect(() => {
-    if (authenticated && userEmail) {
-      updateLastLogin(userEmail);
-    }
-  }, [authenticated, userEmail]);
-
-  useEffect(() => {
-    writeString(STORAGE_KEYS.currentMission, currentMission);
-    if (!cloudUser || !sessionReady || cloudPending) {
-      return;
-    }
-
-    const timeout = window.setTimeout(() => {
-      void saveProfile(cloudUser.id, { current_mission: currentMission });
-    }, 700);
-
-    return () => window.clearTimeout(timeout);
-  }, [cloudPending, cloudUser, currentMission, sessionReady]);
-
-  useEffect(() => {
-    writeString(STORAGE_KEYS.lastReview, reviewNote);
-  }, [reviewNote]);
-
-  useEffect(() => {
-    if (!authenticated || !userEmail || isGuest) {
-      return;
-    }
-
-    const signal = { cancelled: false };
-
-    const syncBillingStatus = async () => {
-      const serverPremium = await pollBillingStatus(userEmail, {
-        attempts: awaitingCheckout ? 8 : 1,
-        delayMs: 1500,
-        signal,
-      });
-      if (signal.cancelled || serverPremium === null) {
-        return;
-      }
-
-      setIsPremium(serverPremium);
-      writeBoolean(STORAGE_KEYS.premium, serverPremium);
-      if (awaitingCheckout) {
-        setAwaitingCheckout(false);
-      }
-
-      if (cloudUser) {
-        void saveProfile(cloudUser.id, { premium_active: serverPremium });
-      }
-    };
-
-    void syncBillingStatus();
-
-    return () => {
-      signal.cancelled = true;
-    };
-  }, [authenticated, awaitingCheckout, cloudUser, isGuest, userEmail, billingRefreshToken]);
-
-  const handleOnboardingComplete = (answers: OnboardingAnswers) => {
-    setOnboarded(true);
-    writeBoolean(STORAGE_KEYS.onboarded, true);
-    writeJson(STORAGE_KEYS.onboarding, answers);
-
-    if (cloudUser) {
-      void saveProfile(cloudUser.id, { onboarding: answers });
-    }
+    setActiveTab('dashboard');
+    setPendingPaywall(!nativeApp || applePurchases);
   };
-
-  const handleGuestLogin = () => {
-    setAuthenticated(true);
-    setIsGuest(true);
-    setUserEmail(GUEST_USER.email);
-    setUserName(GUEST_USER.name);
-    writeBoolean(STORAGE_KEYS.authenticated, true);
-    writeBoolean(STORAGE_KEYS.guest, true);
-    writeJson(STORAGE_KEYS.user, GUEST_USER);
-  };
+  const focus = useFocusSession(sessionReady && authenticated && workspace.phase === 'ready' ? owner : null, handleSessionComplete);
+  const cloudSync = useFocusCloud(cloudUser && workspace.phase === 'ready' ? cloudUser.id : null, owner, focus);
 
   const handleSignOut = async () => {
-    hydrateRequest.current += 1;
-    await signOut();
-    setHydratedUserId(null);
-    setAuthenticated(false);
-    setIsGuest(false);
-    setShowPaywall(false);
-    setPendingPaywall(false);
-    writeBoolean(STORAGE_KEYS.authenticated, false);
-    writeBoolean(STORAGE_KEYS.guest, false);
+    setSignOutError(false);
+    await focus.pause();
+    // Do not fall back into a former guest session on an auth-state event.
+    writeBoolean(GUEST_MODE_KEY, false);
+    setGuestEnabled(false);
+    try {
+      await signOut();
+      setShowPaywall(false);
+      setPendingPaywall(false);
+    } catch { setSignOutError(true); }
   };
-
-  const handleMissionStart = (mission: string) => {
-    setCurrentMission(mission);
-    setActiveTab('timer');
-
-    if (cloudUser) {
-      void saveProfile(cloudUser.id, { current_mission: mission });
-    }
+  const handleAccountDeleted = async () => {
+    if (latestOwner.current !== owner || !cloudUser) return;
+    await focus.pause();
+    const clearDeletedAccount = () => {
+      for (const key of [workspaceKey(owner), focusStorageKey(owner), promptedKey(owner), premiumWorkspaceKey(owner)]) {
+        try { localStorage.removeItem(key); } catch { /* server deletion has already completed */ }
+      }
+    };
+    clearDeletedAccount();
+    writeBoolean(GUEST_MODE_KEY, false);
+    setGuestEnabled(false);
+    try { await getSupabaseClient()?.auth.signOut({ scope: 'local' }); }
+    finally { clearDeletedAccount(); }
   };
-
+  const handleGuestLogin = () => { writeBoolean(GUEST_MODE_KEY, true); setGuestEnabled(true); };
+  const setMission = (current_mission: string) => workspace.update({ current_mission });
+  const openFocus = (mission: string) => { setMission(mission); setMascotCelebrate(false); setActiveTab('timer'); };
   const openPaywall = () => {
+    if (nativeApp && !applePurchases) return;
     setPendingPaywall(false);
     setShowPaywall(true);
-    setHasPromptedPaywall(true);
-    writeBoolean(STORAGE_KEYS.paywallPrompted, true);
+    setPrompted({ owner, value: true });
+    writeBoolean(promptedKey(owner), true);
   };
-
-  const handleSessionComplete = ({ durationSeconds }: { durationSeconds: number }) => {
-    const nextStreak = streak + 1;
-    const mission = currentMission || 'Deep Work Session';
-
-    setStreak(nextStreak);
-    writeString(STORAGE_KEYS.streak, String(nextStreak));
-    trackFocusBlockCompletion(userEmail || 'guest');
-
-    if (cloudUser) {
-      void recordFocusSession({
-        userId: cloudUser.id,
-        mission,
-        durationSeconds,
-        streak: nextStreak,
-      });
-    }
-
-    setActiveTab('dashboard');
-    setPendingPaywall(true);
-  };
-
   const handleSaveReview = (note: string) => {
-    const trimmedNote = note.trim();
-    setReviewNote(trimmedNote);
-    writeString(STORAGE_KEYS.lastReview, trimmedNote);
-
-    if (cloudUser) {
-      void saveProfile(cloudUser.id, { last_review: trimmedNote });
-    }
-
-    if (pendingPaywall && !isPremium && !hasPromptedPaywall) {
-      openPaywall();
-    }
-
+    workspace.update({ last_review: note.trim() });
+    if (pendingPaywall && !isPremium && !hasPromptedPaywall) openPaywall();
     setPendingPaywall(false);
   };
-
-  const handleUpgradeNow = () => {
-    const paymentLink = import.meta.env.VITE_STRIPE_PAYMENT_LINK_URL || 'https://buy.stripe.com/3cI8wP3bbeJJ0eQ02424002';
-    const checkoutUrl = new URL(paymentLink);
-    if (!isGuest && userEmail.includes('@')) {
-      checkoutUrl.searchParams.set('prefilled_email', userEmail);
+  const handleUpgradeNow = async () => {
+    setBillingActionError('');
+    if (!cloudUser) {
+      resumeUpgrade.current = true;
+      writeBoolean(GUEST_MODE_KEY, false); setGuestEnabled(false); setShowPaywall(false);
+      return;
     }
-    window.location.href = checkoutUrl.toString();
+    if (nativeApp) return;
+    const checkoutOwner = owner;
+    try {
+      const result = await accountAction<{ url?: string; alreadyActive?: true }>('checkout');
+      if (latestOwner.current !== checkoutOwner) return;
+      if (result.alreadyActive) {
+        setShowPaywall(false);
+        setBillingRefreshToken((value) => value + 1);
+      } else if (result.url?.startsWith('https://checkout.stripe.com/')) {
+        window.location.assign(result.url);
+      } else {
+        throw new Error('Checkout destination unavailable.');
+      }
+    } catch { if (latestOwner.current === checkoutOwner) setBillingActionError('Checkout is unavailable right now. Please try again later.'); }
   };
 
-  const handleNotNow = () => {
-    setShowPaywall(false);
-    setHasPromptedPaywall(true);
-    writeBoolean(STORAGE_KEYS.paywallPrompted, true);
-  };
+  // Public pages (store listing and Play deletion URL) never wait on sign-in.
+  if (path === LEGAL_ROUTES.privacy) return <PrivacyPage />;
+  if (path === LEGAL_ROUTES.terms) return <TermsPage />;
+  if (path === LEGAL_ROUTES.support) return <SupportPage />;
+  if (path === LEGAL_ROUTES.deleteAccount) return <DeleteAccountPage />;
 
-  if (!sessionReady || cloudPending) {
-    return (
-      <div className="min-h-screen bg-navy-dark text-white flex items-center justify-center p-6 relative overflow-hidden">
-        <div className="atmosphere" />
-        <div className="relative z-10 text-center space-y-3">
-          <h1 className="text-4xl font-serif italic text-gold tracking-tight">Focus Advantage</h1>
-          <p className="text-sm text-white/40 uppercase tracking-[0.3em]">Restoring session</p>
-        </div>
-      </div>
-    );
-  }
+  if (!sessionReady || workspace.phase === 'loading') return (
+    <div className="min-h-screen bg-navy-dark text-white flex flex-col items-center justify-center gap-3 p-6">
+      <h1 className="text-2xl font-semibold tracking-tight"><Brand /></h1>
+      <p role="status">Restoring your workspace…</p>
+    </div>
+  );
+  if (workspace.phase === 'error') return (
+    <div className="min-h-screen bg-navy-dark text-white flex flex-col items-center justify-center gap-4 p-6 text-center">
+      <h1 className="text-2xl font-bold">Your account could not be loaded</h1>
+      <p role="alert">We could not confirm your cloud profile. Local drafts have not been transferred or cleared.</p>
+      <button className="gold-button" onClick={workspace.retry}>Try again</button>
+      <button onClick={handleSignOut} className="rounded-xl border border-white/20 p-3">Sign out</button>
+      {signOutError && <p role="alert">Sign out did not finish. Please try again.</p>}
+    </div>
+  );
 
-  if (!onboarded) {
-    return <Onboarding onComplete={handleOnboardingComplete} />;
-  }
-
-  if (!authenticated) {
-    return <Auth supabaseConfigured={supabaseConfigured} onGuestLogin={handleGuestLogin} />;
-  }
-
-  if (showPaywall) {
-    return <Paywall onUpgradeNow={handleUpgradeNow} onNotNow={handleNotNow} />;
+  const legacyNotice = !cloudUser && !legacyDismissed && hasLegacyGuestDraft() ? (
+    <aside className="border border-gold/30 bg-navy-medium p-4 text-sm text-white space-y-2">
+      <p>A previous guest draft is kept on this device. Restore it only if it is yours. This replaces your current guest draft, never a signed-in account.</p>
+      <button className="border border-gold/40 rounded-lg px-3 py-2 mr-3" onClick={() => {
+        const draft = restoreLegacyGuestDraft();
+        if (draft) workspace.update(draft);
+        setLegacyDismissed(true);
+      }}>Restore my previous guest draft</button>
+      <button onClick={() => setLegacyDismissed(true)}>Not now</button>
+    </aside>
+  ) : null;
+  if (!data.onboarding) return <>{legacyNotice}<Onboarding onComplete={(onboarding) => workspace.update({ onboarding })} /></>;
+  if (!authenticated) return <>{legacyNotice}<Auth supabaseConfigured={supabaseConfigured} onGuestLogin={handleGuestLogin} /></>;
+  if (showPaywall && !isPremium && (!nativeApp || applePurchases)) {
+    return <>{billingActionError && <p role="alert" className="p-4 text-amber-200">{billingActionError}</p>}
+      <Paywall
+        onUpgradeNow={handleUpgradeNow}
+        onNotNow={() => setShowPaywall(false)}
+        requiresSignIn={!userId}
+        appleCheckout={applePurchases && userId ? <AppleSubscription compact key={userId} accountId={userId} premium={false}
+          onRefresh={() => setBillingRefreshToken((value) => value + 1)} /> : undefined}
+      />
+    </>;
   }
 
   return (
-    <Layout
-      activeTab={activeTab}
-      setActiveTab={setActiveTab}
-      userLabel={isGuest ? 'Guest' : userEmail || userName}
-      isGuest={isGuest}
-      onSignOut={handleSignOut}
-    >
-      {activeTab === 'dashboard' ? (
-        <Dashboard
-          mission={currentMission}
-          reviewNote={reviewNote}
-          setMission={setCurrentMission}
-          onMissionStart={handleMissionStart}
-          onSaveReview={handleSaveReview}
-          onOpenPaywall={openPaywall}
-          isPremium={isPremium}
-          saveDestination={cloudUser ? 'cloud' : 'local'}
+    <Layout activeTab={visibleTab} setActiveTab={setActiveTab} userLabel={isGuest ? 'Guest' : userEmail} isGuest={isGuest} onSignOut={handleSignOut}>
+      {legacyNotice}
+      {signOutError && <p role="alert" className="text-amber-300 p-3">Sign out did not finish. Your account is still open.</p>}
+      {workspace.storageFailed && <p role="alert" className="text-amber-300 p-3">Device storage is unavailable. Unsynced changes may be lost if you close this page.</p>}
+      {cloudSync.failed && <div role="status" className="text-amber-300 p-3">Cloud history could not finish syncing. Sessions saved on this device will retry.
+        <button className="underline ml-2" onClick={cloudSync.retry}>Retry sync</button></div>}
+      {visibleTab === 'dashboard' ? (
+        <Dashboard key={owner}
+          mission={data.current_mission} reviewNote={data.last_review}
+          setMission={setMission}
+          onMissionStart={openFocus}
+          onSaveReview={handleSaveReview} onOpenPaywall={openPaywall} isPremium={isPremium}
+          onOpenPremiumTools={() => setActiveTab('premium')}
+          showPremiumOffer={!nativeApp || applePurchases} history={focus.history} activeSession={focus.session !== null}
+          missionSaveStatus={workspace.statuses.current_mission} reviewSaveStatus={workspace.statuses.last_review}
+          storageFailed={workspace.storageFailed} onRetrySave={workspace.retry}
+          mascotState={mascotCelebrate ? 'celebrate' : 'idle'} onCelebrateEnd={() => setMascotCelebrate(false)}
         />
+      ) : visibleTab === 'account' ? (
+        <Account onRefreshPremium={() => setBillingRefreshToken((value) => value + 1)} key={owner} userId={cloudUser?.id} onDeleted={handleAccountDeleted} email={userEmail} guest={isGuest} premium={isPremium} workspace={data}
+          history={focus.history} pending={focus.pendingCloud.length} syncing={cloudSync.syncing} failed={cloudSync.failed}
+          onRetry={cloudSync.retry} onSignOut={handleSignOut} />
+      ) : visibleTab === 'premium' && userId ? (
+        <Suspense fallback={<p role="status">Opening Premium tools…</p>}>
+          <PremiumTools key={owner} owner={owner} userId={userId} history={focus.history}
+            back={() => setActiveTab('dashboard')} openFocus={openFocus} setMission={setMission} />
+        </Suspense>
       ) : (
-        <FocusTimer
-          mission={currentMission || null}
-          streak={streak}
-          onSessionComplete={handleSessionComplete}
+        <FocusTimer mission={focus.session?.mission || data.current_mission || null} streak={data.streak}
+          timeLeft={focus.timeLeft} isActive={focus.isActive} hasSession={focus.session !== null}
+          onStart={() => focus.start(data.current_mission)} onPause={focus.pause} onReset={focus.reset}
+          onFinish={focus.finish} saveFailed={focus.saveFailed}
         />
       )}
     </Layout>

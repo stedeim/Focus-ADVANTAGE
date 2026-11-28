@@ -1,20 +1,27 @@
 import React from 'react';
+import { allowStripeCheckout } from '../lib/nativeShell';
 import { motion } from 'motion/react';
 import { Check, Crown, Sparkles, Lock } from 'lucide-react';
+import { LegalFooter } from './LegalFooter';
 
 interface PaywallProps {
   onUpgradeNow: () => void;
   onNotNow: () => void;
+  appleCheckout?: React.ReactNode;
+  requiresSignIn?: boolean;
 }
 
 const premiumBullets = [
-  'Unlimited focus sessions',
-  'Progress history',
-  'Advanced insights',
-  'Future premium tools',
+  'Planner, Morning Lock-In, and Weekly Review',
+  'Focus analytics, a six-week training plan, and the Distraction Debt Calculator',
+  'Premium access on web and iPhone with one account',
 ];
 
-export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
+export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow, appleCheckout, requiresSignIn }) => {
+  // Defense in depth: native never renders or starts Stripe checkout. The Apple purchase
+  // control (appleCheckout) is the only payment path allowed on native.
+  const stripeAllowed = allowStripeCheckout();
+  if (!stripeAllowed && !appleCheckout) return null;
   return (
     <div className="min-h-screen bg-navy-dark text-white flex items-center justify-center p-6 relative overflow-hidden">
       <div className="atmosphere" />
@@ -31,7 +38,6 @@ export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
           <div>
             <p className="text-[10px] font-bold uppercase tracking-[0.3em] text-gold/80">Premium</p>
             <h1 className="text-2xl font-bold">Unlock Premium</h1>
-            <p className="text-sm text-gold/90 mt-1">$9.99 USD / month</p>
           </div>
         </div>
 
@@ -43,7 +49,7 @@ export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
         </div>
 
         <p className="text-sm text-white/60 leading-relaxed mb-5">
-          Keep your focus flow simple now and unlock deeper history, insights, and future tools when you’re ready. Checkout opens securely in Stripe.
+          See how your focus practice adds up over the week.
         </p>
 
         <div className="space-y-3 mb-6">
@@ -55,10 +61,10 @@ export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
           ))}
         </div>
 
-        <button onClick={onUpgradeNow} className="gold-button w-full mb-3">
+        {appleCheckout ? <div className="mb-4">{appleCheckout}</div> : stripeAllowed ? <button onClick={onUpgradeNow} className="gold-button w-full mb-3">
           <Sparkles size={16} />
-          Continue to Stripe · $9.99 USD / month
-        </button>
+          {requiresSignIn ? 'Sign in to continue' : 'Continue to Stripe · $9.99 USD / month'}
+        </button> : null}
 
         <button
           onClick={onNotNow}
@@ -70,6 +76,8 @@ export const Paywall: React.FC<PaywallProps> = ({ onUpgradeNow, onNotNow }) => {
         <p className="mt-4 text-[10px] uppercase tracking-[0.25em] text-white/25 text-center">
           You can upgrade anytime.
         </p>
+
+        <LegalFooter className="mt-6 pt-4 border-t border-white/5" />
       </motion.div>
     </div>
   );

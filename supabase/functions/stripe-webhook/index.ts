@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -392,6 +392,31 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     fullName,
     subscriptionStatus: status,
   });
+  if (Deno.env.get('NOTIFICATION_QUEUE_ENABLED') === 'true') {
+    const { data: profile, error: profileError } = await supabase.from('profiles').select('id').eq('email', email).maybeSingle();
+    if (profileError) throw new Error('Could not resolve notification account.');
+    if (profile) {
+      const enqueue = async (template: string, key: string, payload = {}) => {
+        const { error } = await supabase.from('notification_queue').upsert({ user_id: profile.id,
+          template, business_key: key, payload }, { onConflict: 'business_key', ignoreDuplicates: true });
+        if (error) throw new Error('Could not queue account notification.');
+      };
+      const invoiceId = asString(object.id);
+      if (type === 'invoice.payment_failed' && invoiceId) await enqueue('payment_failed', `payment_failed:${invoiceId}`, { invoice_id: invoiceId });
+      if (type === 'invoice.paid' && invoiceId) {
+        if (object.billing_reason === 'subscription_create' && premiumActive) await enqueue('premium_active', `premium_active:${subscriptionId}`);
+        else {
+          const { data: prior, error } = await supabase.from('notification_queue').select('id').eq('business_key', `payment_failed:${invoiceId}`).maybeSingle();
+          if (error) throw new Error('Could not check payment recovery.');
+          if (prior) await enqueue('payment_recovered', `payment_recovered:${invoiceId}`);
+        }
+      }
+      if (type === 'customer.subscription.updated' && object.cancel_at_period_end === true) {
+        await enqueue('cancellation', `cancellation:${subscriptionId}:${object.cancel_at ?? periodEnd}`, { subscription_id: subscriptionId });
+      }
+      if (type === 'customer.subscription.deleted') await enqueue('access_ended', `access_ended:${subscriptionId}`);
+    }
+  }
 }
 
 Deno.serve(async (request) => {

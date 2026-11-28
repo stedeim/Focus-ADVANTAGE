@@ -14,6 +14,10 @@ android/.idea/
 android/**/build/
 *.iml
 *.keystore
+*.jks
 !debug.keystore
 ios/App/Pods/
 ios/App/build/
+
+# Local Supabase CLI metadata
+supabase/.temp/
