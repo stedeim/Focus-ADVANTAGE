@@ -47,6 +47,17 @@ serve(async (req) => {
   }
 
   const admin = createClient(supabaseUrl, serviceRole)
+
+  // Remove the rows keyed by email (billing and legacy tables) first. If this fails, the auth user
+  // stays, so the person can sign in and retry. The purge is safe to run twice.
+  const { error: purgeError } = await admin.rpc("purge_account_email_data", { p_email: user.email ?? "" })
+  if (purgeError) {
+    return new Response(JSON.stringify({ error: "Could not remove billing and email records." }), {
+      status: 500,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    })
+  }
+
   const { error: deleteError } = await admin.auth.admin.deleteUser(user.id)
 
   if (deleteError) {
