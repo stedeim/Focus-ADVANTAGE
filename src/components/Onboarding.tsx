@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from 'motion/react';
 import { MascotSlot } from './mascot/MascotSlot';
 import { ChevronRight, Target, Check } from 'lucide-react';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
+import { LegalFooter } from './LegalFooter';
 
 interface OnboardingProps {
   onComplete: (answers: OnboardingAnswers) => void;
@@ -134,6 +135,8 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           <Check size={14} />
           <span>Only the essentials</span>
         </div>
+
+        <LegalFooter className="pt-2" />
       </motion.div>
     </div>
   );

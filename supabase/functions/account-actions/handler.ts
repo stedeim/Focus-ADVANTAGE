@@ -120,6 +120,9 @@ return async (request: Request): Promise<Response> => {
       if (contact && contact.email?.toLowerCase() !== email) throw new Error('Sequence identity could not be verified.');
       await systeme(`contacts/${sequenceBinding.contact_id}`, 'DELETE', undefined, true);
     }
+    // Remove the rows keyed by email (billing and legacy tables). If this fails the account stays, so the person can retry.
+    const { error: purgeError } = await admin.rpc('purge_account_email_data', { p_email: email });
+    if (purgeError) throw new Error('Could not remove billing and email records. Please try again.');
     // Stop refresh sessions before removing the user. Deletion cascades profile/session/preferences/queue rows.
     const { error: revokeError } = await admin.auth.admin.signOut(token, 'global');
     if (revokeError) throw new Error('Could not revoke account sessions. Please try again.');

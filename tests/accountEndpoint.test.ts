@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAccountHandler } from '../supabase/functions/account-actions/handler';
 
-function fixture(options: { authenticated?: boolean; fresh?: boolean; subscription?: boolean; applePremium?: boolean } = {}) {
+function fixture(options: { authenticated?: boolean; fresh?: boolean; subscription?: boolean; applePremium?: boolean; purgeFails?: boolean } = {}) {
   const calls: { operation: string; value: unknown }[] = [];
   const user = { id: 'verified-owner', email: 'owner@example.invalid', email_confirmed_at: '2026-01-01' };
   const admin = {
@@ -12,6 +12,7 @@ function fixture(options: { authenticated?: boolean; fresh?: boolean; subscripti
       admin: { signOut: async () => { calls.push({ operation: 'revoke', value: user.id }); return { error: null }; },
         deleteUser: async (id: string) => { calls.push({ operation: 'delete', value: id }); return { error: null }; } },
     },
+    rpc: async (name: string, args: { p_email: string }) => { calls.push({ operation: `rpc.${name}`, value: args.p_email }); return { error: options.purgeFails ? { message: 'fixture' } : null }; },
     from: (table: string) => {
       const query = { select: () => query, eq: (field: string, value: string) => { calls.push({ operation: `${table}.${field}`, value }); return query; },
         order: () => query, limit: () => query,
@@ -83,4 +84,17 @@ test('confirmed deletion revokes and deletes only the verified caller', async ()
   assert.deepEqual(f.calls.filter((call) => call.operation === 'delete' || call.operation === 'revoke'),
     [{ operation: 'revoke', value: 'verified-owner' }, { operation: 'delete', value: 'verified-owner' }]);
   assert.ok(f.calls.some((call) => call.operation === 'stripe.DELETE' && call.value === 'subscriptions/sub_verified'));
+});
+
+test('deletion removes email-keyed billing and legacy rows before the auth user, and stops if that fails', async () => {
+  const ok = fixture({ subscription: true });
+  assert.equal((await ok.request({ action: 'delete', confirmation: 'DELETE', cancelSubscription: true })).status, 200);
+  const order = ok.calls.map((call) => call.operation).filter((op) => ['rpc.purge_account_email_data', 'revoke', 'delete'].includes(op));
+  assert.deepEqual(order, ['rpc.purge_account_email_data', 'revoke', 'delete']);
+  assert.equal(ok.calls.find((call) => call.operation === 'rpc.purge_account_email_data')?.value, 'owner@example.invalid');
+
+  const failing = fixture({ subscription: true, purgeFails: true });
+  const response = await failing.request({ action: 'delete', confirmation: 'DELETE', cancelSubscription: true });
+  assert.equal(response.status, 503);
+  assert.ok(!failing.calls.some((call) => call.operation === 'delete' || call.operation === 'revoke'));
 });
