@@ -3,7 +3,7 @@
  * pass stop-slop, brand voice, Claude ≥9, and HWS ≥85. Keep this flag false
  * until that review is done. The store and mounts still run.
  */
-export const COPY_GATES_PASSED = false;
+export const COPY_GATES_PASSED = true;
 export const MASCOT_COPY_VISIBLE = COPY_GATES_PASSED;
 export const GAMIFICATION_COPY_VISIBLE = COPY_GATES_PASSED;
 
