@@ -73,7 +73,7 @@ export const Layout: React.FC<LayoutProps> = ({
                 <AppLink
                   key={link.to}
                   to={link.to}
-                  className="text-[10px] font-bold uppercase tracking-widest text-white/35 hover:text-gold transition-colors py-1"
+                  className="inline-flex min-h-11 items-center text-xs font-bold uppercase tracking-widest text-white/65 hover:text-gold transition-colors"
                 >
                   {link.label}
                 </AppLink>

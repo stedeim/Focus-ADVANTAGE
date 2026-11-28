@@ -17,18 +17,18 @@ export const LegalFooter: React.FC<LegalFooterProps> = ({ className = '' }) => {
           <AppLink
             key={link.to}
             to={link.to}
-            className="text-[11px] font-bold uppercase tracking-widest text-white/35 hover:text-gold transition-colors"
+            className="inline-flex min-h-11 items-center text-xs font-bold uppercase tracking-widest text-white/65 hover:text-gold transition-colors"
           >
             {link.label}
           </AppLink>
         ))}
       </nav>
-      <p className="text-center text-[11px] text-white/25 leading-relaxed">
-        <a href={SITE_URL} className="hover:text-gold transition-colors" target="_blank" rel="noreferrer">
+      <p className="text-center text-xs text-white/60 leading-relaxed">
+        <a href={SITE_URL} className="inline-flex min-h-11 items-center hover:text-gold transition-colors" target="_blank" rel="noreferrer">
           {SITE_URL.replace('https://', '')}
         </a>
         {' · '}
-        <a href={`mailto:${SUPPORT_EMAIL}`} className="hover:text-gold transition-colors">
+        <a href={`mailto:${SUPPORT_EMAIL}`} className="inline-flex min-h-11 items-center hover:text-gold transition-colors">
           {SUPPORT_EMAIL}
         </a>
       </p>
