@@ -59,7 +59,7 @@ Without the Supabase vars, the **signed-in** path shows a configure-Supabase mes
      - `focusadvantage://auth/callback`
      - `focusadvantage://**`
 2. Keep the Email provider enabled and allow magic links.
-3. Run the SQL in `supabase/migrations/` in order in the SQL editor (or `supabase db push`), including `20260909020000_account_deletion.sql`. Do not drop existing billing tables (`billing_statuses`, `customers`, `subscriptions`, `newsletter_signups`).
+3. Run the SQL in `supabase/migrations/` in order in the SQL editor (or `supabase db push`), including `20260911000000_account_deletion.sql`. Do not drop existing billing tables (`billing_statuses`, `customers`, `subscriptions`, `newsletter_signups`).
 4. Deploy the account-deletion function (uses the project's built-in `SUPABASE_SERVICE_ROLE_KEY`; no extra secret): `supabase functions deploy delete-account`. This needs an Owner yes and is not done by this branch.
 5. In Vercel → Project → Settings → Environment Variables, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for Production (and Preview if you test there).
 6. Redeploy. Send yourself a magic link and confirm the callback returns to the app with a session.
