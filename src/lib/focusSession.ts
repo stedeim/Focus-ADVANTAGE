@@ -18,7 +18,7 @@ export type CompletedFocusSession = {
   fullBlock: boolean;
 };
 
-export type FocusState = { session: FocusSession | null; history: CompletedFocusSession[] };
+export type FocusState = { session: FocusSession | null; history: CompletedFocusSession[]; pendingCloud?: CompletedFocusSession[] };
 export type FocusTransition = { state: FocusState; completed?: CompletedFocusSession };
 export const emptyFocusState = (): FocusState => ({ session: null, history: [] });
 export const focusStorageKey = (owner: string) => `focus_sessions_v1:${encodeURIComponent(owner)}`;
@@ -54,7 +54,7 @@ function completeFocus(state: FocusState, now: number, fullBlock: boolean): Focu
   // Persist removal and history together before notifying the app. Repeated finish,
   // resume events or reloading an already-completed timer cannot count it again.
   if (state.history.some((item) => item.id === session.id)) return { state: { ...state, session: null } };
-  return { state: { session: null, history: [completed, ...state.history].slice(0, HISTORY_LIMIT) }, completed };
+  return { state: { session: null, history: [completed, ...state.history].slice(0, HISTORY_LIMIT), pendingCloud: [...(state.pendingCloud ?? []), completed] }, completed };
 }
 
 export function reconcileFocus(state: FocusState, now: number): FocusTransition {
@@ -78,6 +78,20 @@ export const resetFocus = (state: FocusState): FocusState => ({ ...state, sessio
 
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 const timestamp = (value: unknown): value is number => finite(value) && value >= 0 && value <= 8.64e15;
+export const isCompletedFocusSession = (item: unknown): item is CompletedFocusSession => {
+  if (!item || typeof item !== 'object') return false;
+  const value = item as CompletedFocusSession;
+  return typeof value.id === 'string' && typeof value.mission === 'string' && finite(value.durationSeconds) &&
+    value.durationSeconds > 0 && value.durationSeconds <= FOCUS_SECONDS && timestamp(value.completedAt) && typeof value.fullBlock === 'boolean';
+};
+
+export function mergeFocusHistory(state: FocusState, incoming: CompletedFocusSession[]): FocusState {
+  const sessions = new Map(incoming.filter(isCompletedFocusSession).map((item) => [item.id, item]));
+  // Keep durable local records while their cloud copy is being retried.
+  for (const item of state.history) sessions.set(item.id, item);
+  return { ...state, pendingCloud: state.pendingCloud ?? [], history: [...sessions.values()].sort((a, b) => b.completedAt - a.completedAt).slice(0, HISTORY_LIMIT) };
+}
+
 export function parseFocusState(raw: string | null): FocusState {
   try {
     const value = JSON.parse(raw || 'null');
@@ -90,6 +104,8 @@ export function parseFocusState(raw: string | null): FocusState {
     const validSession = s && typeof s.id === 'string' && typeof s.mission === 'string' &&
       s.totalSeconds === FOCUS_SECONDS && finite(s.remainingMs) && s.remainingMs > 0 && s.remainingMs <= FOCUS_SECONDS * 1000 &&
       (s.endsAt === null || timestamp(s.endsAt));
-    return { history, session: validSession ? s : null };
+    const pendingCloud = Array.isArray(value.pendingCloud)
+      ? value.pendingCloud.filter(isCompletedFocusSession) : history;
+    return { history, session: validSession ? s : null, pendingCloud };
   } catch { return emptyFocusState(); }
 }

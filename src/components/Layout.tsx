@@ -1,20 +1,22 @@
 import React from 'react';
-import { LayoutDashboard, LogOut, Timer } from 'lucide-react';
-import { motion, useReducedMotion } from 'motion/react';
-import { MascotSlot } from './mascot/MascotSlot';
+import { House, LogOut, Timer, UserRound } from 'lucide-react';
+import { Brand } from './Brand';
+
+export type AppTab = 'dashboard' | 'timer' | 'account' | 'premium';
 
 interface LayoutProps {
   children: React.ReactNode;
-  activeTab: 'dashboard' | 'timer';
-  setActiveTab: (tab: 'dashboard' | 'timer') => void;
+  activeTab: AppTab;
+  setActiveTab: (tab: AppTab) => void;
   userLabel?: string;
   isGuest?: boolean;
   onSignOut?: () => void;
 }
 
 const navItems = [
-  { id: 'dashboard' as const, label: 'Home', icon: LayoutDashboard },
+  { id: 'dashboard' as const, label: 'Home', icon: House },
   { id: 'timer' as const, label: 'Focus', icon: Timer },
+  { id: 'account' as const, label: 'Account', icon: UserRound },
 ];
 
 export const Layout: React.FC<LayoutProps> = ({
@@ -24,131 +26,43 @@ export const Layout: React.FC<LayoutProps> = ({
   userLabel,
   isGuest = false,
   onSignOut,
-}) => {
-  const reduceMotion = useReducedMotion();
-
-  return (
-    <div className="flex flex-col md:flex-row min-h-screen bg-navy-dark text-white overflow-hidden relative">
-      <div className="atmosphere" />
-
-      <nav className="hidden md:flex flex-col w-64 bg-navy-dark/80 backdrop-blur-2xl border-r border-white/5 z-20 p-6">
-        <div className="mb-12 flex items-center gap-3">
-          <MascotSlot state="idle" size={32} />
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/50 mt-2">MVP Mode</p>
-          </div>
-        </div>
-
-        <div className="flex-1 space-y-2">
-          {navItems.map((item) => (
+}) => (
+  <div className="min-h-dvh bg-navy-dark text-white relative">
+    <div className="atmosphere" />
+    <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:z-30 focus:top-4 focus:left-4 focus:bg-navy-medium focus:p-3">Skip to content</a>
+    <header className="relative z-20 border-b border-white/10 bg-navy-dark/90">
+      <div className="mx-auto max-w-6xl flex min-h-16 md:min-h-20 items-center justify-between gap-3 px-5 md:px-8">
+        <h1 className="text-lg font-semibold tracking-tight"><Brand /></h1>
+        <nav aria-label="Main navigation" className="fixed bottom-0 inset-x-0 z-20 flex justify-around items-center bg-navy-dark/95 border-t border-white/10 backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:static md:border-0 md:rounded-xl md:bg-white/5 md:p-1 md:gap-1">
+          {navItems.map(({ id, label, icon: Icon }) => {
+            const current = id === activeTab || (id === 'dashboard' && activeTab === 'premium');
+            return (
             <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className={`w-full flex items-center gap-4 px-4 py-3 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none group ${
-                activeTab === item.id
-                  ? 'bg-gold/10 text-gold border border-gold/20'
-                  : 'text-white/50 hover:text-white/80 hover:bg-white/5 border border-transparent'
-              }`}
-            >
-              <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
-              <span className="text-xs font-bold uppercase tracking-widest">{item.label}</span>
-              {activeTab === item.id && (
-                reduceMotion ? (
-                  <div className="ml-auto w-1.5 h-1.5 bg-gold rounded-full" />
-                ) : (
-                  <motion.div
-                    layoutId="nav-indicator-desktop"
-                    className="ml-auto w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
-                  />
-                )
-              )}
-            </button>
-          ))}
-        </div>
-
-        {onSignOut && (
-          <div className="mt-auto pt-6 border-t border-white/5 space-y-3">
-            <div className="px-1">
-              <p className="text-xs font-bold uppercase tracking-widest text-white/50">
-                {isGuest ? 'Guest session' : 'Signed in'}
-              </p>
-              <p className="text-xs text-white/55 truncate">{userLabel || (isGuest ? 'Local only' : 'Account')}</p>
-            </div>
-            <button
+              key={id}
               type="button"
-              onClick={onSignOut}
-              className="w-full flex items-center gap-3 px-4 py-3 rounded-2xl text-white/50 hover:text-gold hover:bg-white/5 transition-colors"
+              aria-current={current ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}
+              className={`flex min-h-14 flex-1 items-center justify-center gap-1 flex-col text-xs font-medium transition-colors md:min-h-10 md:flex-row md:rounded-lg md:gap-2 md:px-4 md:text-sm ${current
+                ? 'text-gold md:bg-gold/10'
+                : 'text-white/65 hover:text-white'}`}
             >
-              <LogOut size={16} />
-              <span className="text-xs font-bold uppercase tracking-widest">Sign out</span>
+              <Icon size={18} aria-hidden="true" />
+              {label}
             </button>
-          </div>
-        )}
-      </nav>
-
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
-        <header className="md:hidden h-20 flex items-center justify-between gap-3 px-6 z-10">
-          <div className="flex items-center gap-3 min-w-0">
-            <MascotSlot state="idle" size={32} />
-            <div className="flex flex-col min-w-0">
-            <h1 className="text-2xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-xs font-bold uppercase tracking-[0.2em] text-white/50 mt-0.5 truncate">
-              {isGuest ? 'Guest · MVP Mode' : userLabel || 'MVP Mode'}
-            </p>
-            </div>
-          </div>
-          {onSignOut && (
-            <button
-              type="button"
-              onClick={onSignOut}
-              className="shrink-0 w-10 h-10 rounded-2xl border border-white/10 bg-white/5 text-white/50 flex items-center justify-center hover:text-gold hover:border-gold/20 transition-colors"
-              aria-label="Sign out"
-            >
-              <LogOut size={16} />
-            </button>
-          )}
-        </header>
-
-        <main className="flex-1 overflow-y-auto px-6 pb-32 md:pb-12 pt-4 z-10 scrollbar-hide">
-          <motion.div
-            key={activeTab}
-            initial={reduceMotion ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: [0.23, 1, 0.32, 1] }}
-            className="max-w-4xl mx-auto h-full"
-          >
-            {children}
-          </motion.div>
-        </main>
-
-        <nav className="md:hidden fixed bottom-0 left-0 right-0 min-h-24 bg-navy-dark/80 backdrop-blur-2xl border-t border-white/5 px-4 flex items-center justify-around z-20 pb-[env(safe-area-inset-bottom)]">
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              onClick={() => setActiveTab(item.id)}
-              className="relative flex flex-col items-center gap-1 group w-14"
-            >
-              <div className={`p-2 rounded-2xl transition-all duration-300 motion-reduce:transition-none motion-reduce:transform-none ${activeTab === item.id ? 'text-gold motion-reduce:scale-100 scale-110' : 'text-white/50 hover:text-white/80'}`}>
-                <item.icon size={20} strokeWidth={activeTab === item.id ? 2.5 : 2} />
-              </div>
-              <span className={`text-xs font-bold uppercase tracking-wider transition-opacity duration-300 motion-reduce:transition-none ${activeTab === item.id ? 'opacity-100 text-gold' : 'opacity-0'}`}>
-                {item.label}
-              </span>
-              {activeTab === item.id && (
-                reduceMotion ? (
-                  <div className="absolute -top-2 w-1.5 h-1.5 bg-gold rounded-full" />
-                ) : (
-                  <motion.div
-                    layoutId="nav-indicator-mobile"
-                    className="absolute -top-2 w-1.5 h-1.5 bg-gold rounded-full shadow-[0_0_10px_rgba(234,179,8,0.8)]"
-                  />
-                )
-              )}
-            </button>
-          ))}
+            );
+          })}
         </nav>
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="hidden max-w-40 truncate text-sm text-white/65 lg:block">{isGuest ? 'Guest session' : userLabel}</span>
+          {onSignOut && <button type="button" onClick={onSignOut} aria-label="Sign out" title="Sign out"
+            className="grid size-11 shrink-0 place-items-center rounded-lg text-white/65 hover:bg-white/5 hover:text-gold">
+            <LogOut size={18} aria-hidden="true" />
+          </button>}
+        </div>
       </div>
-    </div>
-  );
-};
+    </header>
+    <main id="main-content" tabIndex={-1} className="relative mx-auto max-w-6xl px-5 pt-7 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:px-8 md:py-12">
+      {children}
+    </main>
+  </div>
+);

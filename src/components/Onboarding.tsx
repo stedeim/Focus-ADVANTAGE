@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { ChevronRight, Target, Check } from 'lucide-react';
 import { MascotSlot } from './mascot/MascotSlot';
+import { ChevronRight, Target, Check } from 'lucide-react';
 import { FocusCapacity, OnboardingAnswers, WorkType } from '../types/onboarding';
 
 interface OnboardingProps {
@@ -54,21 +54,16 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
         className="max-w-md w-full space-y-8 relative z-10"
       >
         <div className="text-center space-y-4">
-          <div className="flex justify-center" aria-hidden>
-            <MascotSlot state="idle" size={160} />
-          </div>
-          <div className="space-y-2">
-            <h1 className="text-5xl font-semibold text-gold tracking-tight">Focus Advantage</h1>
-            <p className="text-white/50 text-sm uppercase tracking-[0.3em]">MVP setup</p>
-          </div>
-          <p className="text-white/60 text-sm leading-relaxed">
-            Set the basics in under a minute and jump into the dashboard.
+          <div className="flex justify-center" aria-hidden="true"><MascotSlot state="idle" size={120} /></div>
+          <h1 className="text-4xl font-semibold tracking-tight">Focus <span className="text-gold">Advantage</span></h1>
+          <p className="text-white/70 text-sm leading-relaxed">
+            Answer three quick questions to set up your focus workspace.
           </p>
         </div>
 
         <div className="space-y-6 rounded-3xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
           <div className="space-y-3">
-            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
+            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
               What best describes your work?
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -89,7 +84,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           </div>
 
           <div className="space-y-3">
-            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
+            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
               How long can you usually focus?
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -110,7 +105,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           </div>
 
           <div className="space-y-3">
-            <label className="block text-xs font-bold uppercase tracking-widest text-white/50">
+            <label className="block text-[10px] font-bold uppercase tracking-widest text-white/40">
               What is your main goal for the next 30 days?
             </label>
             <div className="relative">
@@ -120,7 +115,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
                 value={goal}
                 onChange={(e) => setGoal(e.target.value)}
                 placeholder="e.g. Finish the landing page, study every day, ship my app..."
-                className="w-full h-36 bg-white/5 border border-white/10 rounded-2xl p-4 pl-12 text-white placeholder:text-white/50 focus:border-gold outline-none transition-all resize-none"
+                className="w-full h-36 bg-white/5 border border-white/10 rounded-2xl p-4 pl-12 text-white placeholder:text-white/25 focus:border-gold outline-none transition-all resize-none"
               />
             </div>
           </div>
@@ -135,7 +130,7 @@ export const Onboarding: React.FC<OnboardingProps> = ({ onComplete }) => {
           {!isSubmitting && <ChevronRight size={18} />}
         </button>
 
-        <div className="flex items-center justify-center gap-2 text-xs uppercase tracking-[0.25em] text-white/50">
+        <div className="flex items-center justify-center gap-2 text-[10px] uppercase tracking-[0.25em] text-white/25">
           <Check size={14} />
           <span>Only the essentials</span>
         </div>

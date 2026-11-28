@@ -1,3 +1,4 @@
+import { isNativeAuthCallback } from './authCallback';
 import { Capacitor } from '@capacitor/core';
 import { createClient, type SupabaseClient, type User } from '@supabase/supabase-js';
 
@@ -13,6 +14,12 @@ export const NATIVE_AUTH_REDIRECT = 'focusadvantage://auth/callback';
 let client: SupabaseClient | null = null;
 let missingConfigWarned = false;
 let lastHandledAuthUrl = '';
+let authCallbackFailed = false;
+export const hasAuthCallbackError = () => authCallbackFailed;
+const reportAuthCallbackError = () => {
+  authCallbackFailed = true;
+  window.dispatchEvent(new Event('focus-auth-error'));
+};
 
 export const isSupabaseConfigured = () => Boolean(supabaseUrl && supabaseAnonKey);
 
@@ -52,12 +59,17 @@ const parseAuthParams = (url: string) => {
 };
 
 export const handleNativeAuthUrl = async (url: string) => {
-  if (!url || url === lastHandledAuthUrl) {
+  if (!isNativeAuthCallback(url) || url === lastHandledAuthUrl) {
     return;
   }
 
   const supabase = getSupabaseClient();
   if (!supabase) {
+    return;
+  }
+  const callback = new URL(url);
+  if (callback.searchParams.has('error') || new URLSearchParams(callback.hash.slice(1)).has('error')) {
+    reportAuthCallbackError();
     return;
   }
 
@@ -67,12 +79,14 @@ export const handleNativeAuthUrl = async (url: string) => {
   }
 
   lastHandledAuthUrl = url;
+  authCallbackFailed = false;
 
   try {
     if (code) {
       const { error } = await supabase.auth.exchangeCodeForSession(code);
       if (error) {
-        console.warn('Magic-link code exchange failed', error.message);
+        lastHandledAuthUrl = '';
+        reportAuthCallbackError();
       }
       return;
     }
@@ -82,10 +96,12 @@ export const handleNativeAuthUrl = async (url: string) => {
       refresh_token: refreshToken!,
     });
     if (error) {
-      console.warn('Magic-link session restore failed', error.message);
+      lastHandledAuthUrl = '';
+      reportAuthCallbackError();
     }
   } catch (error) {
-    console.warn('Failed to handle native auth URL', error);
+    lastHandledAuthUrl = '';
+    reportAuthCallbackError();
   }
 };
 

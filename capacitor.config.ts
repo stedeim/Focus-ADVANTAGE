@@ -12,8 +12,9 @@ const config: CapacitorConfig = {
     // iOS uses Capacitor's default local scheme; WKWebView reserves HTTP(S).
   },
   ios: {
-    contentInset: 'automatic',
-    backgroundColor: '#050B15',
+    // The shared layout applies the safe-area insets in CSS.
+    contentInset: 'never',
+    backgroundColor: '#091321',
     preferredContentMode: 'mobile',
     scheme: 'App',
   },
@@ -21,15 +22,15 @@ const config: CapacitorConfig = {
     SplashScreen: {
       launchShowDuration: 1500,
       launchAutoHide: true,
-      backgroundColor: '#050B15',
+      backgroundColor: '#091321',
       showSpinner: false,
       androidScaleType: 'CENTER_CROP',
       splashFullScreen: true,
       splashImmersive: true,
     },
     StatusBar: {
-      style: 'LIGHT',
-      backgroundColor: '#050B15',
+      style: 'DARK',
+      backgroundColor: '#091321',
     },
   },
 };

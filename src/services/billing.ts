@@ -55,7 +55,7 @@ export async function fetchBillingStatus(email: string): Promise<boolean | null>
     }
 
     const data = (await response.json()) as Partial<BillingStatusResponse> | undefined;
-    return Boolean(data?.premium_active);
+    return data?.email === normalizedEmail && typeof data.premium_active === 'boolean' ? data.premium_active : null;
   } catch {
     return null;
   }

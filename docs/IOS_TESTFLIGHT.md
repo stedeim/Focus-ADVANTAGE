@@ -1,6 +1,6 @@
 # iOS TestFlight runbook (Owner)
 
-The committed project includes branding, bundle ID, URL scheme, ATS, orientation, status bar, privacy manifest, and placeholder icon/splash. These are source preparations, not a signed or tested build. **An archive and TestFlight upload require a Mac and an Apple Developer Program account.**
+The project includes the Focus Point icon and splash, bundle ID, URL scheme, ATS, orientation, status bar, and privacy manifest. **An archive and TestFlight upload require a Mac and an Apple Developer Program account.**
 
 Capacitor 8 uses Swift Package Manager. Open **`ios/App/App.xcodeproj`**. Do **not** expect `ios/App/App.xcworkspace` (that file exists only if CocoaPods is added later). Xcode’s inner `App.xcodeproj/project.xcworkspace` is not the file you open.
 
@@ -15,15 +15,17 @@ Capacitor 8 uses Swift Package Manager. Open **`ios/App/App.xcodeproj`**. Do **n
 | URL scheme | `focusadvantage://` (magic-link return: `focusadvantage://auth/callback`) |
 | ATS | HTTPS only (`NSAllowsArbitraryLoads` = false). Covers Supabase (`*.supabase.co`) and Stripe (`buy.stripe.com`) |
 | iPhone orientation | Portrait |
-| Status bar | Light content on `#050B15` |
+| Status bar | Light content on `#091321` |
 | Encryption export | `ITSAppUsesNonExemptEncryption` = false (HTTPS only) |
 | Team / signing | **Empty — you set this in Xcode** |
 
 Associated Domains / Universal Links are **not** enabled. Native auth uses the custom scheme above. Enabling `applinks:` without a hosted `apple-app-site-association` file does nothing useful; add it later on a Mac after the AASA file is live on `focus-advantage.vercel.app` (or `focusadvantage.io` / `focusadvantage.app`).
 
-## Billing warning (read this first)
+## Premium on iPhone and web
 
-The iOS app hides Premium purchase prompts and disables the Stripe upgrade flow; Stripe checkout remains on web. Apple In-App Purchase is not implemented. Verify the native purchase boundary in device testing. Before enabling native monetization, verify [App Review Guideline 3.1](https://developer.apple.com/app-store/review/guidelines/#payments) for the target storefronts and implement compliant billing or an applicable alternative. If native magic-link sign-up remains enabled, provide in-app account deletion and accurate privacy disclosures before public submission.
+The app uses StoreKit on iPhone and Stripe on the web. Both purchase paths can activate Premium for the same signed-in account. The iPhone purchase controls require a monthly App Store product ID in the build. Use a separate backend for Apple sandbox and Stripe test transactions. See [account service configuration](ACCOUNT_EMAIL_DEPLOYMENT.md#iphone-and-web-premium) for the server configuration and acceptance tests.
+
+The Apple Account Holder reviews any Apple Developer Program agreement and completes the Paid Apps Agreement, banking and tax requirements in App Store Connect. The Paid Apps Agreement must show **Active** before testing real product metadata in Apple's sandbox. [Apple's In-App Purchase setup guide](https://developer.apple.com/help/app-store-connect/configure-in-app-purchase-settings/overview-for-configuring-in-app-purchases/)
 
 ## Owner steps
 
@@ -40,7 +42,7 @@ CocoaPods is **not** required.
 
 1. [Certificates, Identifiers & Profiles → Identifiers](https://developer.apple.com/account/resources/identifiers/list) → **+** → App IDs → App.
 2. Description: `Focus Advantage`. Bundle ID: **Explicit** `app.focusadvantage`.
-3. Capabilities for now: none required (no Push, no Associated Domains, no IAP until that ticket).
+3. Confirm that In-App Purchase is available for the explicit App ID. Push and Associated Domains are outside this setup.
 4. Register.
 
 ### 3. App Store Connect app record
@@ -48,8 +50,8 @@ CocoaPods is **not** required.
 1. [App Store Connect](https://appstoreconnect.apple.com/) → My Apps → **+** → New App.
 2. Platform: iOS. Name: **Focus Advantage**. Primary language: English (U.S.).
 3. Bundle ID: `app.focusadvantage`. SKU: e.g. `focus-advantage-ios`. User Access: Full Access.
-4. Complete the Paid Apps / banking / tax forms if you have not (needed before IAP; not needed for a free TestFlight binary).
-5. Skip IAP product setup. Skip store screenshots until you are ready for App Review.
+4. In **Business**, verify that the Paid Apps Agreement shows **Active**.
+5. In the Focus Advantage app record, open **Subscriptions**. Create or reuse the Premium subscription group and configure its one-month auto-renewable product, localized name and description, availability, and price. Use the exact same product identifier in the intended build and test backend.
 
 ### 4. Build web assets into the iOS project
 
@@ -89,9 +91,9 @@ If Apple still asks export-compliance on first upload, answer **No** for the cur
 1. TestFlight → Internal Testing → create a group (e.g. `Owner`).
 2. Add App Store Connect Users (they must be Users in ASC with at least Developer or Marketing).
 3. Add the processed build to the group. Testers install **TestFlight** from the App Store, then install Focus Advantage.
-4. Smoke-check: launch splash (`#050B15`), onboarding, guest dashboard, magic-link return via `focusadvantage://auth/callback` (keep the app installed; open the email **on the phone**).
+4. Smoke-check the Focus Point splash, onboarding, guest dashboard, and magic-link return via `focusadvantage://auth/callback` (keep the app installed and open the email **on the phone**).
 
-External TestFlight requires Beta App Review. Public distribution requires separate readiness checks and a compliant approach to native billing.
+For the Premium test build, complete a sandbox purchase, restore it, and verify Premium on the web with the same account. Repeat in the reverse direction with a Stripe test subscription, then test Apple cancellation, expiry and refund. External TestFlight requires Beta App Review. Public distribution requires a separate release decision and App Review.
 
 ### 8. Next upload
 
@@ -118,4 +120,3 @@ Do not add the entitlement in git until step 1 is live.
 - Associated Domains entitlement + AASA file on the web host
 - Verify native purchase prompts and checkout remain disabled for App Review unless compliant billing is implemented; Paid Apps agreement and products if using Apple IAP
 - App Store listing assets (screenshots, description, privacy policy URL, age rating)
-- Replacing the placeholder icon/splash in `resources/` if you want a designed mark (`resources/icon.png` 1024², `resources/splash.png` 2732², both `#050B15`)

@@ -4,7 +4,7 @@ import { Capacitor } from '@capacitor/core';
 import {
   CompletedFocusSession, FocusState, FocusTransition, createFocusId, emptyFocusState, finishFocus,
   focusStorageKey, parseFocusState, pauseFocus, reconcileFocus, remainingMilliseconds,
-  resetFocus, startFocus, FOCUS_SECONDS,
+  resetFocus, startFocus, mergeFocusHistory, FOCUS_SECONDS,
 } from '../lib/focusSession';
 import { syncTimerEndNotification } from '../lib/timerNotifications';
 
@@ -23,6 +23,9 @@ export function useFocusSession(owner: string | null, onComplete: (session: Comp
 
   const apply = (transition: FocusTransition, activeOwner: string, timestamp: number) => {
     if (latestOwner.current !== activeOwner || current.current.owner !== activeOwner) return;
+    if (activeOwner === 'guest' && transition.state.pendingCloud?.length) {
+      transition = { ...transition, state: { ...transition.state, pendingCloud: [] } };
+    }
     if (transition.completed) pendingCompletion.current = transition.completed;
     if (transition.state !== current.current.state || dirty.current) {
       try {
@@ -75,9 +78,7 @@ export function useFocusSession(owner: string | null, onComplete: (session: Comp
     current.current = { owner, state };
     setView(current.current);
     void syncTimerEndNotification(state.session);
-    if (!owner) {
-      return;
-    }
+    if (!owner) return;
 
     const tick = () => {
       if (latestOwner.current !== owner) return;
@@ -114,7 +115,9 @@ export function useFocusSession(owner: string | null, onComplete: (session: Comp
   // Never expose the previous owner's session for the render before the effect runs.
   const state = view.owner === owner ? view.state : emptyFocusState();
   return {
-    session: state.session, history: state.history, saveFailed,
+    session: state.session, history: state.history, pendingCloud: state.pendingCloud ?? [], saveFailed,
+    mergeHistory: (sessions: CompletedFocusSession[]) => run((state) => ({ state: mergeFocusHistory(state, sessions) })),
+    acknowledgeCloud: (id: string) => run((state) => ({ state: { ...state, pendingCloud: (state.pendingCloud ?? []).filter((item) => item.id !== id) } })),
     timeLeft: state.session ? Math.ceil(remainingMilliseconds(state.session, now) / 1000) : FOCUS_SECONDS,
     isActive: state.session?.endsAt != null,
     start: (mission: string) => run((state, timestamp) => {

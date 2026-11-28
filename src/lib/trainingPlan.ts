@@ -13,8 +13,8 @@ export const TRAINING_PLAN: TrainingPhase[] = [
     phase: 1,
     title: 'The Foundation',
     subtitle: 'Building Your Focus Baseline',
-    description: 'This week is about understanding your starting point. You will establish your baseline focus score, identify your core distractions, and set a clear 30-day goal.',
-    mission: 'Complete your full Focus Baseline Assessment and share your #1 goal with your AI Coach.'
+    description: 'Understand your starting point by completing focus blocks and noticing what interrupts them.',
+    mission: 'Complete three focus blocks this week. Use Weekly Review to record your biggest distraction and your 30-day goal.'
   },
   {
     week: 2,
@@ -22,7 +22,7 @@ export const TRAINING_PLAN: TrainingPhase[] = [
     title: 'Distraction Defense',
     subtitle: 'Architecting Your Environment',
     description: 'Now we build your fortress. This week focuses on proactively designing your physical and digital environments to eliminate friction and minimize distraction triggers.',
-    mission: 'Perform a full "Environment Reset" as described in Chapter 5. Remove or relocate at least 3 common distraction sources.'
+    mission: 'Remove or relocate three common distractions before your next focus session.'
   },
   {
     week: 3,
@@ -30,7 +30,7 @@ export const TRAINING_PLAN: TrainingPhase[] = [
     title: 'The Time Block',
     subtitle: 'Mastering Your Calendar',
     description: 'Take control of your time by planning with intention. This week is dedicated to mastering the art of time-blocking to protect your deep work sessions.',
-    mission: 'Time-block your entire week in the Smart Daily Planner, ensuring at least one 90-minute Deep Work block each day.'
+    mission: 'Use Planner to schedule one focus block on each workday this week.'
   },
   {
     week: 4,
@@ -53,7 +53,7 @@ export const TRAINING_PLAN: TrainingPhase[] = [
     phase: 6,
     title: 'The Focus Ritual',
     subtitle: 'Automating Your Performance',
-    description: 'The final week is about making focus a habit. You will solidify your Morning Lock-In and Evening Shutdown rituals to make high-performance your default state.',
-    mission: 'Complete your Morning Lock-In and Evening Shutdown rituals for 5 consecutive days.'
+    description: 'Make focus a habit by choosing one priority before work and reflecting at the end of the day.',
+    mission: 'Complete Morning Lock-In and a Quick Review on five days this week.'
   },
 ];

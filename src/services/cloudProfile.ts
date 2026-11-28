@@ -1,3 +1,4 @@
+import { FOCUS_SECONDS, HISTORY_LIMIT, isCompletedFocusSession, type CompletedFocusSession } from '../lib/focusSession';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { displayNameFromUser, getSupabaseClient } from '../lib/supabaseClient';
 import { OnboardingAnswers } from '../types/onboarding';
@@ -135,4 +136,20 @@ export async function recordFocusSession(input: {
   } catch {
     return false;
   }
+}
+
+/** RLS applies as well as this explicit owner predicate. Never load another account's history. */
+export async function fetchFocusHistory(userId: string, supabase: ProfileClient | null = getSupabaseClient()): Promise<CompletedFocusSession[]> {
+  if (!supabase) throw new Error('Cloud history is unavailable.');
+  const { data, error } = await supabase.from('focus_sessions')
+    .select('id,user_id,mission,duration_seconds,completed_at').eq('user_id', userId)
+    .order('completed_at', { ascending: false }).limit(HISTORY_LIMIT);
+  if (error) throw new Error('Could not load cloud history.');
+  return (data ?? []).map((row) => {
+    if (row.user_id !== userId) throw new Error('Cloud session owner did not match.');
+    const session = { id: row.id, mission: row.mission ?? 'Deep Work Session', durationSeconds: row.duration_seconds,
+      completedAt: Date.parse(row.completed_at), fullBlock: row.duration_seconds === FOCUS_SECONDS };
+    if (!isCompletedFocusSession(session)) throw new Error('Cloud session was invalid.');
+    return session;
+  });
 }

@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import type { SupabaseClient, User } from '@supabase/supabase-js';
-import { ensureProfile, recordFocusSession, saveProfile } from '../src/services/cloudProfile';
+import { ensureProfile, fetchFocusHistory, recordFocusSession, saveProfile } from '../src/services/cloudProfile';
 
 const user = { id: 'synthetic-a', email: 'member@example.invalid', user_metadata: { name: 'Fixture Member' } } as User;
 const row = {
@@ -9,13 +9,15 @@ const row = {
   onboarding: null, current_mission: null, last_review: null, streak: 0, premium_active: false,
 };
 
-type Result = { data?: Record<string, unknown> | null; error?: { code?: string } | null };
+type Result = { data?: Record<string, unknown> | Record<string, unknown>[] | null; error?: { code?: string } | null };
 function fixture(results: Result[]) {
   const calls: { table: string; method: string; arguments: unknown[] }[] = [];
   const client = {
     from(table: string) {
       const chain = {
         select: (...args: unknown[]) => record('select', args),
+        order: (...args: unknown[]) => record('order', args),
+        limit: (...args: unknown[]) => record('limit', args),
         eq: (...args: unknown[]) => record('eq', args),
         update: (...args: unknown[]) => record('update', args),
         insert: (...args: unknown[]) => record('insert', args),
@@ -100,4 +102,17 @@ test('a recorded session never overwrites the current mission', async () => {
   const { client, calls } = fixture([{}]);
   assert.equal(await recordFocusSession(session, client), true);
   assert.deepEqual(calls.map(({ table, method }) => [table, method]), [['focus_sessions', 'insert']]);
+});
+
+
+test('cloud history checks ownership, duration and date before exposing records', async () => {
+  const session = { id: 'fixture-id', user_id: user.id, mission: 'Fixture', duration_seconds: 1500, completed_at: '2026-11-19T12:00:00.000Z' };
+  const { client, calls } = fixture([{ data: [session] }]);
+  const history = await fetchFocusHistory(user.id, client);
+  assert.equal(history[0].fullBlock, true);
+  assert.deepEqual(calls.find((call) => call.method === 'eq')?.arguments, ['user_id', user.id]);
+  for (const patch of [{ user_id: 'other-owner' }, { completed_at: 'invalid' }, { duration_seconds: -1 }]) {
+    const other = fixture([{ data: [{ ...session, ...patch }] }]);
+    await assert.rejects(fetchFocusHistory(user.id, other.client));
+  }
 });
