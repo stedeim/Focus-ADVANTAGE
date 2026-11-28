@@ -6,7 +6,7 @@ import { PrivacyPage } from '../src/pages/PrivacyPage';
 import { TermsPage } from '../src/pages/TermsPage';
 import { SupportPage } from '../src/pages/SupportPage';
 import { DeleteAccountPage } from '../src/pages/DeleteAccountPage';
-import { LEGAL_EFFECTIVE_DATE } from '../src/lib/brand';
+import { LEGAL_LAST_UPDATED } from '../src/lib/brand';
 import { isLegalPath, normalizePath } from '../src/lib/appPath';
 
 const html = (component: Parameters<typeof createElement>[0]) => renderToStaticMarkup(createElement(component));
@@ -21,10 +21,10 @@ test('privacy and terms name the company, address and support email', () => {
   assert.match(html(TermsPage), /Unit 317, 2116 27 Avenue NE, Calgary AB T2E 7A6/);
 });
 
-test('effective date stays a visible placeholder until deploy and governing law is Alberta', () => {
-  assert.match(LEGAL_EFFECTIVE_DATE, /^\[EFFECTIVE DATE: set at deploy\]$/);
-  assert.match(html(PrivacyPage), /EFFECTIVE DATE: set at deploy/);
-  assert.match(html(TermsPage), /EFFECTIVE DATE: set at deploy/);
+test('last-updated date stays a visible placeholder until deploy and governing law is Alberta', () => {
+  assert.match(LEGAL_LAST_UPDATED, /^\[LAST UPDATED: set at deploy\]$/);
+  assert.match(html(PrivacyPage), /LAST UPDATED: set at deploy/);
+  assert.match(html(TermsPage), /LAST UPDATED: set at deploy/);
   assert.match(html(TermsPage), /Province of Alberta/);
 });
 

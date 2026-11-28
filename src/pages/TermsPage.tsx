@@ -1,10 +1,10 @@
 import React from 'react';
-import { COMPANY_ADDRESS, COMPANY_NAME, LEGAL_EFFECTIVE_DATE, LEGAL_ROUTES, SITE_URL, SUPPORT_EMAIL } from '../lib/brand';
+import { COMPANY_ADDRESS, COMPANY_NAME, LEGAL_LAST_UPDATED, LEGAL_ROUTES, SITE_URL, SUPPORT_EMAIL } from '../lib/brand';
 import { AppLink } from '../components/AppLink';
 import { LegalSection, LegalShell } from '../components/LegalShell';
 
 export const TermsPage: React.FC = () => (
-  <LegalShell title="Terms of Service" effective={LEGAL_EFFECTIVE_DATE}>
+  <LegalShell title="Terms of Service" updated={LEGAL_LAST_UPDATED}>
     <p>
       These terms apply when you use the Focus Advantage app or the website at{' '}
       <a href={SITE_URL} className="text-gold underline">{SITE_URL}</a>. {COMPANY_NAME} runs both. By using them you agree
@@ -70,7 +70,7 @@ export const TermsPage: React.FC = () => (
     </LegalSection>
 
     <LegalSection title="Changes">
-      <p>We may update these terms. The version on this page applies, and its effective date is at the top. Changes do not take away products you have already bought.</p>
+      <p>We may update these terms. The version on this page applies, and its last-updated date is at the top. Changes do not take away products you have already bought.</p>
     </LegalSection>
 
     <LegalSection title="Governing law">

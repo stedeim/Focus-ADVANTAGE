@@ -4,7 +4,7 @@ export const COMPANY_ADDRESS = 'Unit 317, 2116 27 Avenue NE, Calgary AB T2E 7A6'
 export const SUPPORT_EMAIL = 'hello@focusadvantage.io';
 export const SITE_URL = 'https://focusadvantage.io';
 /** Placeholder on purpose. Replace with the deploy date when these pages go live. */
-export const LEGAL_EFFECTIVE_DATE = '[EFFECTIVE DATE: set at deploy]';
+export const LEGAL_LAST_UPDATED = '[LAST UPDATED: set at deploy]';
 
 export const SUPPORT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Focus Advantage support')}`;
 export const DELETE_ACCOUNT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Focus Advantage account')}`;

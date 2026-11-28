@@ -1,10 +1,10 @@
 import React from 'react';
-import { COMPANY_ADDRESS, COMPANY_NAME, LEGAL_EFFECTIVE_DATE, LEGAL_ROUTES, SITE_URL, SUPPORT_EMAIL } from '../lib/brand';
+import { COMPANY_ADDRESS, COMPANY_NAME, LEGAL_LAST_UPDATED, LEGAL_ROUTES, SITE_URL, SUPPORT_EMAIL } from '../lib/brand';
 import { AppLink } from '../components/AppLink';
 import { LegalSection, LegalShell } from '../components/LegalShell';
 
 export const PrivacyPage: React.FC = () => (
-  <LegalShell title="Privacy Policy" effective={LEGAL_EFFECTIVE_DATE}>
+  <LegalShell title="Privacy Policy" updated={LEGAL_LAST_UPDATED}>
     <p>
       This policy covers the Focus Advantage app for iPhone, Android and the web, and the website at{' '}
       <a href={SITE_URL} className="text-gold underline">{SITE_URL}</a>. It says what we collect, why, who helps us
@@ -100,7 +100,7 @@ export const PrivacyPage: React.FC = () => (
     </LegalSection>
 
     <LegalSection title="Changes">
-      <p>If we change this policy in a way that matters, we will update the effective date above and tell signed-in members by email.</p>
+      <p>If we change this policy in a way that matters, we will update the last-updated date above and tell signed-in members by email.</p>
     </LegalSection>
   </LegalShell>
 );

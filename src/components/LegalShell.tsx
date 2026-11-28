@@ -4,9 +4,9 @@ import { AppLink } from './AppLink';
 import { Brand } from './Brand';
 import { LegalFooter } from './LegalFooter';
 
-type LegalShellProps = { title: string; effective?: string; children: React.ReactNode };
+type LegalShellProps = { title: string; updated?: string; children: React.ReactNode };
 
-export const LegalShell: React.FC<LegalShellProps> = ({ title, effective, children }) => {
+export const LegalShell: React.FC<LegalShellProps> = ({ title, updated, children }) => {
   useEffect(() => {
     const previous = document.title;
     document.title = `${title} · ${BRAND_NAME}`;
@@ -21,7 +21,7 @@ export const LegalShell: React.FC<LegalShellProps> = ({ title, effective, childr
           <AppLink to="/" className="inline-flex min-h-11 items-center text-sm font-medium text-white/70 hover:text-gold">← Back to app</AppLink>
           <p className="text-lg font-semibold tracking-tight"><Brand /></p>
           <h1 className="text-3xl font-semibold tracking-tight">{title}</h1>
-          {effective && <p className="text-sm text-white/70">Effective date: {effective}</p>}
+          {updated && <p className="text-sm text-white/70">Last updated: {updated}</p>}
         </div>
         <article className="space-y-6 rounded-3xl border border-white/10 bg-white/5 p-6 text-base leading-relaxed text-white/80 md:p-8">
           {children}
