@@ -59,11 +59,14 @@ Without the Supabase vars, the **signed-in** path shows a configure-Supabase mes
      - `focusadvantage://auth/callback`
      - `focusadvantage://**`
 2. Keep the Email provider enabled and allow magic links.
-3. Run these in the SQL editor (or `supabase db push`). Do not drop existing billing tables:
+3. Run the SQL in `supabase/migrations/` in order in the SQL editor (or `supabase db push`). Do not drop existing billing tables (`billing_statuses`, `customers`, `subscriptions`, `newsletter_signups`). That set includes:
    - `supabase/migrations/20260906152400_profiles_and_focus_sessions.sql`
    - `supabase/migrations/20260909020000_account_deletion.sql`
+   - `supabase/migrations/20260909021700_billing_rls_and_indexes.sql`
 4. Deploy the account-deletion function (uses the project's built-in `SUPABASE_SERVICE_ROLE_KEY`; no extra secret):
    - `supabase functions deploy delete-account`
+
+   Stripe webhook and `billing-status` deploy steps are under **Stripe web billing** below.
 5. In Vercel → Project → Settings → Environment Variables, add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` for Production (and Preview if you test there).
 6. Redeploy. Send yourself a magic link and confirm the callback returns to the app with a session.
 
@@ -98,9 +101,14 @@ In Android Studio: wait for Gradle sync, pick an emulator or device, then Run. T
 
 ### iOS (project is in-repo; Xcode still needs a Mac)
 
-The `ios/` Xcode project is committed (Capacitor 8 + Swift Package Manager). Generating it did **not** require a Mac. **Building, signing, and running still do** — Xcode is macOS-only.
+The `ios/` Xcode project is committed (Capacitor 8 + Swift Package Manager). Generating it did **not** require a Mac. **Building, signing, Archive, and TestFlight still do** — Xcode is macOS-only.
 
-The `focusadvantage://` URL type is already in `ios/App/App/Info.plist`.
+Store-ready plist/branding and the Owner TestFlight runbook: **[docs/IOS_TESTFLIGHT.md](docs/IOS_TESTFLIGHT.md)**.
+
+- Display name: Focus Advantage. Bundle id: `app.focusadvantage`.
+- Custom URL scheme `focusadvantage://` (auth return: `focusadvantage://auth/callback`) is in `ios/App/App/Info.plist`.
+- Open **`ios/App/App.xcodeproj`** (SPM, not CocoaPods). There is no `App.xcworkspace` to open.
+- **Apple IAP is required before a public App Store Premium.** Stripe is web-only.
 
 On a Mac with Xcode 16+:
 
@@ -111,12 +119,63 @@ npm run cap:ios
 # or: npx cap open ios
 ```
 
-In Xcode: set your Apple Developer team under **Signing & Capabilities**, pick a simulator or device, then Run. CocoaPods is not required for this Capacitor 8 SPM project.
+In Xcode: set your Apple Developer team under **Signing & Capabilities**, pick a simulator or device, then Run. Follow [docs/IOS_TESTFLIGHT.md](docs/IOS_TESTFLIGHT.md) for Archive → App Store Connect → TestFlight internal testing.
+
+## Stripe web billing (Premium)
+
+Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Quotemate Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
+
+Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
+
+### Edge Functions
+
+| Function | JWT | Role |
+| --- | --- | --- |
+| `stripe-webhook` | `verify_jwt=false` | Stripe signature required |
+| `billing-status` | `verify_jwt=false` | Reads `billing_statuses` by email (JWT email wins when present) |
+
+Webhook URL (exact):
+
+`https://zsswidmafowdlwymuide.supabase.co/functions/v1/stripe-webhook`
+
+### Secrets (Supabase Edge Functions — not `VITE_*`)
+
+```bash
+supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
+```
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. `STRIPE_SECRET_KEY` (or `STRIPE_API_KEY`) is used to look up customer email when a webhook payload does not include it.
+
+### Deploy
+
+```bash
+supabase db push
+supabase functions deploy stripe-webhook --no-verify-jwt
+supabase functions deploy billing-status --no-verify-jwt
+```
+
+Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
+
+### Stripe Dashboard webhook
+
+This repo does **not** register the endpoint. After deploy, in Stripe → Developers → Webhooks (Quotemate / `acct` used by Payment Link `plink_1UCrhwIntRZlTVTNWoWvMfzy`):
+
+1. Add endpoint URL `https://zsswidmafowdlwymuide.supabase.co/functions/v1/stripe-webhook`
+2. Events:
+   - `checkout.session.completed`
+   - `customer.subscription.created`
+   - `customer.subscription.updated`
+   - `customer.subscription.deleted`
+   - `invoice.paid`
+   - `invoice.payment_failed`
+3. Copy the signing secret into `STRIPE_WEBHOOK_SECRET`
+
+Price: `price_1UCrhmIntRZlTVTNuw3xjOEl`.
 
 ### Known blockers (later tickets)
 
-- **Store IAP is not implemented.** Premium on phones still uses the existing Stripe Payment Link. That is fine for TestFlight / Play internal testing of the wrap, not for App Store / Play production billing.
-- Universal Links / App Links for `https://focusadvantage.io` are not configured yet. Custom-scheme return (`focusadvantage://`) is the auth path for devices.
+- **Store IAP is not implemented.** Premium on phones still uses the existing Stripe Payment Link. That is fine for TestFlight / Play **internal** testing of the wrap, **not** for App Store production billing. Apple IAP is required before a public App Store Premium. See [docs/IOS_TESTFLIGHT.md](docs/IOS_TESTFLIGHT.md).
+- Universal Links / App Links for `https://focusadvantage.io` (and `https://focus-advantage.vercel.app`) are not configured yet. Custom-scheme return (`focusadvantage://`) is the auth path for devices.
 - Live-reload (`server.url` + `cleartext`) is a local-only Capacitor tweak. Never ship it.
 
 ## Legal, support, and account deletion
