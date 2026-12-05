@@ -5,7 +5,83 @@ export type AccountDeletionResult = {
   authUserDeleted: boolean;
   appDataDeleted: boolean;
   error?: string;
+  /** account-actions refused or failed. Nothing was deleted; do not fall through. */
+  blocked?: boolean;
 };
+
+/** Existing flag from the account-services work. Unset or any value other than "true" is off. */
+export const accountServicesEnabled = () => import.meta.env.VITE_ACCOUNT_SERVICES_ENABLED === 'true';
+
+const deletionBlocked = (error: string): AccountDeletionResult => ({
+  authUserDeleted: false,
+  appDataDeleted: false,
+  blocked: true,
+  error,
+});
+
+async function deleteWithAccountActions(confirmCancelSubscription: boolean): Promise<AccountDeletionResult> {
+  const supabase = getSupabaseClient();
+  const baseUrl = import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/$/, '');
+  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+  if (!supabase || !baseUrl) {
+    return deletionBlocked('Account deletion is not available in this build yet.');
+  }
+
+  const { data, error } = await supabase.auth.getSession();
+  const token = data.session?.access_token;
+  if (error || !token) {
+    return deletionBlocked('Sign in again to delete your account.');
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/functions/v1/account-actions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        apikey: anonKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        action: 'delete',
+        confirm_cancel_subscription: confirmCancelSubscription === true,
+      }),
+    });
+  } catch (fetchError) {
+    console.warn('account-actions request failed', fetchError instanceof Error ? fetchError.name : 'unknown');
+    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+  }
+
+  if (response.status === 401) {
+    return deletionBlocked('Sign in again to delete your account.');
+  }
+  if (response.status === 409) {
+    return deletionBlocked('Confirm cancellation of the active subscription before the account can be deleted.');
+  }
+  if (!response.ok) {
+    console.warn('account-actions failed', response.status);
+    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+  }
+
+  let deleted = false;
+  try {
+    const payload = (await response.json()) as { deleted?: unknown };
+    deleted = payload.deleted === true;
+  } catch {
+    deleted = false;
+  }
+  if (!deleted) {
+    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+  }
+
+  try {
+    await signOutSupabase();
+  } catch (signOutError) {
+    console.warn('Sign out after deletion skipped', signOutError instanceof Error ? signOutError.name : 'unknown');
+  }
+  clearLocalAppData();
+  return { authUserDeleted: true, appDataDeleted: true };
+}
 
 const deleteOwnedRows = async (userId: string) => {
   const supabase = getSupabaseClient();
@@ -26,7 +102,13 @@ const deleteOwnedRows = async (userId: string) => {
   return !sessions.error && !profile.error;
 };
 
-export async function deleteSignedInAccount(): Promise<AccountDeletionResult> {
+export async function deleteSignedInAccount(options?: {
+  confirmCancelSubscription?: boolean;
+}): Promise<AccountDeletionResult> {
+  if (accountServicesEnabled()) {
+    return deleteWithAccountActions(options?.confirmCancelSubscription === true);
+  }
+
   const supabase = getSupabaseClient();
   if (!supabase) {
     clearLocalAppData();

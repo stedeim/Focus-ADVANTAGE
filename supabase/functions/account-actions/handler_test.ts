@@ -1,0 +1,447 @@
+import { createAccountHandler, StripeCallError, type AccountDeps, type StripeCall } from './handler.ts';
+import {
+  ALLOWED_ORIGINS,
+  corsHeadersFor,
+  GENERIC_ERROR,
+  SUBSCRIPTION_CONFIRMATION_CODE,
+} from './http.ts';
+
+function assert(condition: unknown, message: string): asserts condition {
+  if (!condition) {
+    throw new Error(message);
+  }
+}
+
+function assertEquals(actual: unknown, expected: unknown, message: string) {
+  const left = JSON.stringify(actual);
+  const right = JSON.stringify(expected);
+  if (left !== right) {
+    throw new Error(`${message}: ${left} !== ${right}`);
+  }
+}
+
+type Call = { path: string; method: string; body?: URLSearchParams };
+
+function user() {
+  return { id: 'user-1', email: 'Person@Example.com', emailConfirmed: true };
+}
+
+function activeSub() {
+  return { id: 'sub_1', status: 'active', customer: 'cus_1' };
+}
+
+function deps(overrides: Partial<AccountDeps> = {}) {
+  const calls: Call[] = [];
+  const order: string[] = [];
+  const base: AccountDeps = {
+    verifyUser: (token) => {
+      order.push(`verify:${token}`);
+      return Promise.resolve(user());
+    },
+    lookupBilling: (email) => {
+      order.push(`lookup:${email}`);
+      return Promise.resolve({ customerIds: ['cus_1'], subscriptionIds: ['sub_1'] });
+    },
+    stripe: (path, call) => {
+      const method = call?.method ?? 'GET';
+      calls.push({ path, method, body: call?.body });
+      order.push(`${method} ${path}`);
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({ data: [activeSub()], has_more: false });
+      }
+      if (method === 'DELETE') {
+        return Promise.resolve({ id: 'sub_1', status: 'canceled' });
+      }
+      return Promise.reject(new Error(`unexpected stripe ${method} ${path}`));
+    },
+    purgeAccount: () => {
+      order.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: (id) => {
+      order.push(`deleteUser:${id}`);
+      return Promise.resolve();
+    },
+    readPreferences: () => Promise.resolve(null),
+    savePreferences: () => Promise.resolve(),
+  };
+  return {
+    calls,
+    order,
+    handler: createAccountHandler({ ...base, ...overrides }),
+  };
+}
+
+function post(body: unknown, token: string | null = 'good-token', url = 'https://fixture.invalid/account-actions') {
+  const headers = new Headers({ 'Content-Type': 'application/json', Origin: 'https://focusadvantage.io' });
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  return new Request(url, {
+    method: 'POST',
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+}
+
+Deno.test('CORS echoes only the billing-status allowlist and always sets Vary', () => {
+  for (const origin of ALLOWED_ORIGINS) {
+    const headers = corsHeadersFor(origin);
+    assertEquals(headers.get('Access-Control-Allow-Origin'), origin, origin);
+    assertEquals(headers.get('Vary'), 'Origin', `${origin} vary`);
+    assertEquals(headers.get('Access-Control-Allow-Methods'), 'POST, OPTIONS', `${origin} methods`);
+  }
+  for (const origin of [null, 'https://evil.example', 'http://localhost:9999', 'null']) {
+    const headers = corsHeadersFor(origin);
+    assert(headers.get('Access-Control-Allow-Origin') === null, `disallowed ${origin}`);
+    assertEquals(headers.get('Vary'), 'Origin', `vary ${origin}`);
+  }
+});
+
+Deno.test('no token gives 401 and does not resolve a user', async () => {
+  let verified = false;
+  const { handler } = deps({
+    verifyUser: () => {
+      verified = true;
+      return Promise.resolve(user());
+    },
+  });
+  const response = await handler(post({ action: 'delete' }, null));
+  assertEquals(response.status, 401, 'status');
+  assertEquals(await response.json(), { error: 'Unauthorized' }, 'body');
+  assertEquals(verified, false, 'verify not called');
+  assertEquals(response.headers.get('Vary'), 'Origin', 'vary');
+});
+
+Deno.test('a foreign user_id or email is rejected and never used', async () => {
+  const seen: string[] = [];
+  const { handler } = deps({
+    lookupBilling: (email) => {
+      seen.push(`lookup:${email}`);
+      return Promise.resolve({ customerIds: [], subscriptionIds: [] });
+    },
+    stripe: () => {
+      seen.push('stripe');
+      return Promise.resolve({});
+    },
+    purgeAccount: () => {
+      seen.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: (id) => {
+      seen.push(`deleteUser:${id}`);
+      return Promise.resolve();
+    },
+    savePreferences: (id) => {
+      seen.push(`save:${id}`);
+      return Promise.resolve();
+    },
+  });
+
+  const bodies = [
+    { action: 'delete', user_id: 'user-2', confirm_cancel_subscription: true },
+    { action: 'delete', email: 'other@evil.example', confirm_cancel_subscription: true },
+    { action: 'delete', userId: 'user-2', confirm_cancel_subscription: true },
+    { action: 'save_preferences', user_id: 'user-2', preferences: { tips: true, reminders: false, weekly_summary: false, timezone: 'UTC' } },
+  ];
+  for (const body of bodies) {
+    const response = await handler(post(body));
+    assertEquals(response.status, 400, JSON.stringify(body));
+    assertEquals(await response.json(), { error: 'Bad request' }, JSON.stringify(body));
+  }
+
+  const query = await handler(post(
+    { action: 'delete', confirm_cancel_subscription: true },
+    'good-token',
+    'https://fixture.invalid/account-actions?email=other@evil.example',
+  ));
+  assertEquals(query.status, 400, 'query email');
+  assertEquals(seen, [], 'identity params must not reach stripe, purge, or deleteUser');
+});
+
+Deno.test('active, trialing, and past_due subscriptions require confirm and cancel nothing', async () => {
+  for (const status of ['active', 'trialing', 'past_due']) {
+    const order: string[] = [];
+    const { handler } = deps({
+      stripe: (path, call) => {
+        order.push(call?.method ?? 'GET');
+        if (path.startsWith('customers/search')) {
+          return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+        }
+        if (path.startsWith('subscriptions?')) {
+          return Promise.resolve({ data: [{ id: 'sub_1', status, customer: 'cus_1' }], has_more: false });
+        }
+        return Promise.reject(new Error(`unexpected ${path}`));
+      },
+      purgeAccount: () => {
+        order.push('purge');
+        return Promise.resolve();
+      },
+      deleteAuthUser: () => {
+        order.push('deleteUser');
+        return Promise.resolve();
+      },
+    });
+    const response = await handler(post({ action: 'delete' }));
+    assertEquals(response.status, 409, status);
+    assertEquals(await response.json(), {
+      error: 'Confirm cancellation of the active subscription before the account can be deleted.',
+      code: SUBSCRIPTION_CONFIRMATION_CODE,
+    }, status);
+    assertEquals(order.includes('DELETE'), false, `${status} must not cancel`);
+    assertEquals(order.includes('purge'), false, `${status} must not purge`);
+    assertEquals(order.includes('deleteUser'), false, `${status} must not delete the user`);
+  }
+});
+
+Deno.test('Stripe cancel failure deletes nothing', async () => {
+  const order: string[] = [];
+  const { handler } = deps({
+    stripe: (path, call) => {
+      if (call?.method === 'DELETE') {
+        order.push('cancel');
+        throw new StripeCallError(402);
+      }
+      order.push('read');
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      return Promise.resolve({ data: [activeSub()], has_more: false });
+    },
+    purgeAccount: () => {
+      order.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      order.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  assertEquals(response.status, 502, 'status');
+  const body = await response.json();
+  assertEquals(body, { error: GENERIC_ERROR }, 'generic body');
+  assertEquals(JSON.stringify(body).includes('stripe'), false, 'no stripe detail');
+  assertEquals(order.includes('cancel'), true, 'cancel was attempted');
+  assertEquals(order.includes('purge'), false, 'purge');
+  assertEquals(order.includes('deleteUser'), false, 'deleteUser');
+});
+
+Deno.test('a later Stripe cancel failure still deletes nothing', async () => {
+  const order: string[] = [];
+  const { handler } = deps({
+    stripe: (path, call) => {
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({
+          data: [
+            { id: 'sub_1', status: 'active', customer: 'cus_1' },
+            { id: 'sub_2', status: 'past_due', customer: 'cus_1' },
+          ],
+          has_more: false,
+        });
+      }
+      if (call?.method === 'DELETE' && path.endsWith('sub_1')) {
+        order.push('cancel:sub_1');
+        return Promise.resolve({ id: 'sub_1', status: 'canceled' });
+      }
+      if (call?.method === 'DELETE') {
+        order.push('cancel:sub_2');
+        throw new StripeCallError(500);
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+    purgeAccount: () => {
+      order.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      order.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  assertEquals(response.status, 502, 'status');
+  assertEquals(order, ['cancel:sub_1', 'cancel:sub_2'], 'no purge or deleteUser after a partial cancel');
+});
+
+Deno.test('happy path cancels, then purges, then deletes the auth user', async () => {
+  const { handler, calls, order } = deps();
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true, user_note: 'ignored' }));
+  assertEquals(response.status, 200, 'status');
+  assertEquals(await response.json(), { deleted: true }, 'body');
+
+  const search = calls.find((call) => call.path.startsWith('customers/search'));
+  assert(search, 'stripe customer search');
+  const query = new URL(`https://api.stripe.com/v1/${search.path}`).searchParams.get('query');
+  assertEquals(query, "email:'person@example.com'", 'search uses the verified email');
+
+  const cancel = calls.find((call) => call.method === 'DELETE');
+  assert(cancel, 'cancel');
+  assertEquals(cancel.path, 'subscriptions/sub_1', 'subscription id');
+  assertEquals(cancel.body?.get('prorate'), 'false', 'no proration credit');
+  assertEquals(cancel.body?.get('invoice_now'), 'false', 'no invoice');
+
+  const cancelAt = order.findIndex((entry) => entry.startsWith('DELETE subscriptions/sub_1'));
+  const purgeAt = order.indexOf('purge');
+  const deleteAt = order.indexOf('deleteUser:user-1');
+  assert(cancelAt !== -1 && purgeAt !== -1 && deleteAt !== -1, 'all three steps');
+  assert(cancelAt < purgeAt && purgeAt < deleteAt, `order ${order.join(' -> ')}`);
+  assertEquals(order.includes('deleteUser:user-2'), false, 'foreign id');
+  assert(order.includes('lookup:person@example.com'), 'lookup uses the verified email');
+});
+
+Deno.test('no blocking subscription skips cancel and still purges then deletes', async () => {
+  const order: string[] = [];
+  const { handler } = deps({
+    lookupBilling: () => {
+      order.push('lookup');
+      return Promise.resolve({ customerIds: [], subscriptionIds: [] });
+    },
+    stripe: (path, call) => {
+      order.push(call?.method ?? 'GET');
+      if (call?.method === 'DELETE') {
+        throw new Error('nothing to cancel');
+      }
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [], has_more: false });
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+    purgeAccount: (request) => {
+      order.push(`purge:${request.userId}:${request.email}`);
+      return Promise.resolve();
+    },
+    deleteAuthUser: (id) => {
+      order.push(`deleteUser:${id}`);
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete' }));
+  assertEquals(response.status, 200, 'status');
+  assertEquals(order, ['lookup', 'GET', 'purge:user-1:person@example.com', 'deleteUser:user-1'], 'order');
+});
+
+Deno.test('an already canceled subscription is not canceled again', async () => {
+  const methods: string[] = [];
+  const { handler } = deps({
+    stripe: (path, call) => {
+      methods.push(call?.method ?? 'GET');
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      return Promise.resolve({ data: [{ id: 'sub_1', status: 'canceled', customer: 'cus_1' }], has_more: false });
+    },
+  });
+  const response = await handler(post({ action: 'delete' }));
+  assertEquals(response.status, 200, 'status');
+  assertEquals(methods.includes('DELETE'), false, 'no delete call');
+});
+
+Deno.test('a canceled-at-Stripe 404 is idempotent and still purges', async () => {
+  const order: string[] = [];
+  const { handler } = deps({
+    stripe: (path, call) => {
+      if (call?.method === 'DELETE') {
+        order.push('cancel');
+        throw new StripeCallError(404);
+      }
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      return Promise.resolve({ data: [activeSub()], has_more: false });
+    },
+    purgeAccount: () => {
+      order.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      order.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  assertEquals(response.status, 200, 'status');
+  assertEquals(order, ['cancel', 'purge', 'deleteUser'], 'order');
+});
+
+Deno.test('a mismatched Stripe customer deletes nothing', async () => {
+  const order: string[] = [];
+  const { handler } = deps({
+    lookupBilling: () => Promise.resolve({ customerIds: ['cus_other'], subscriptionIds: [] }),
+    stripe: (path, call) => {
+      order.push(call?.method ?? 'GET');
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [], has_more: false });
+      }
+      if (path === 'customers/cus_other') {
+        return Promise.resolve({ id: 'cus_other', email: 'other@evil.example' });
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+    purgeAccount: () => {
+      order.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      order.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  assertEquals(response.status, 502, 'status');
+  assertEquals(await response.json(), { error: GENERIC_ERROR }, 'body');
+  assertEquals(order.includes('DELETE'), false, 'no cancel');
+  assertEquals(order.includes('purge'), false, 'no purge');
+  assertEquals(order.includes('deleteUser'), false, 'no deleteUser');
+});
+
+Deno.test('save_preferences writes the verified user and keeps the base validation', async () => {
+  const saved: Array<{ id: string; timezone: string }> = [];
+  const { handler } = deps({
+    readPreferences: (id) => {
+      assertEquals(id, 'user-1', 'read id');
+      return Promise.resolve(null);
+    },
+    savePreferences: (id, preferences) => {
+      saved.push({ id, timezone: preferences.timezone });
+      return Promise.resolve();
+    },
+  });
+  const read = await handler(post({ action: 'preferences' }));
+  assertEquals(await read.json(), {
+    preferences: { tips: false, reminders: false, weekly_summary: false, timezone: 'UTC' },
+  }, 'default preferences');
+
+  const bad = await handler(post({ action: 'save_preferences', preferences: { tips: true } }));
+  assertEquals(bad.status, 400, 'invalid');
+  assertEquals(await bad.json(), { error: 'Invalid email preferences.' }, 'validation message');
+
+  const ok = await handler(post({
+    action: 'save_preferences',
+    preferences: { tips: true, reminders: false, weekly_summary: true, timezone: 'America/Edmonton' },
+  }));
+  assertEquals(ok.status, 200, 'saved status');
+  assertEquals(saved, [{ id: 'user-1', timezone: 'America/Edmonton' }], 'saved for the token user');
+});
+
+Deno.test('OPTIONS and non-POST do not require a token', async () => {
+  const { handler } = deps();
+  const options = await handler(new Request('https://fixture.invalid/account-actions', {
+    method: 'OPTIONS',
+    headers: { Origin: 'app://localhost' },
+  }));
+  assertEquals(options.status, 204, 'options');
+  assertEquals(options.headers.get('Access-Control-Allow-Origin'), 'app://localhost', 'origin');
+  assertEquals(options.headers.get('Vary'), 'Origin', 'vary');
+  assert(options.headers.get('Content-Type') === null, 'options has no json content type');
+
+  const get = await handler(new Request('https://fixture.invalid/account-actions', { method: 'GET' }));
+  assertEquals(get.status, 405, 'get');
+  assertEquals(await get.json(), { error: 'Method not allowed' }, 'get body');
+});

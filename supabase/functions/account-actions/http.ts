@@ -1,0 +1,73 @@
+// HTTP helpers for account-actions. No network and no secrets.
+//
+// CORS allowlist matches billing-status in draft PR #11
+// (cursor/billing-status-auth-lock-cbc4): production hosts plus the Capacitor
+// and Vite dev origins. POST and OPTIONS only. Vary: Origin is always set.
+// A disallowed Origin gets no Access-Control-Allow-Origin header.
+
+export const ALLOWED_ORIGINS = new Set([
+  'https://focusadvantage.io',
+  'https://www.focusadvantage.io',
+  'capacitor://localhost',
+  'https://localhost',
+  'http://localhost',
+  'http://localhost:3000',
+  'app://localhost',
+]);
+
+export const ALLOW_HEADERS = 'authorization, x-client-info, apikey, content-type';
+export const ALLOW_METHODS = 'POST, OPTIONS';
+
+export const GENERIC_ERROR = 'The account action could not be completed.';
+export const SUBSCRIPTION_CONFIRMATION_CODE = 'subscription_confirmation_required';
+
+export function corsHeadersFor(origin: string | null): Headers {
+  const headers = new Headers();
+  headers.set('Vary', 'Origin');
+  headers.set('Access-Control-Allow-Headers', ALLOW_HEADERS);
+  headers.set('Access-Control-Allow-Methods', ALLOW_METHODS);
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    headers.set('Access-Control-Allow-Origin', origin);
+  }
+  return headers;
+}
+
+export function bearerToken(authorizationHeader: string | null): string | null {
+  if (!authorizationHeader) {
+    return null;
+  }
+  const match = authorizationHeader.match(/^Bearer\s+(\S+)\s*$/i);
+  return match?.[1] ?? null;
+}
+
+export function normalizeEmail(value: unknown): string | null {
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const email = value.trim().toLowerCase();
+  return email.includes('@') ? email : null;
+}
+
+/** Caller-supplied identity. user_id / user-id / userId and email, any case. */
+export function isCallerIdentityKey(key: string): boolean {
+  const normalized = key.toLowerCase().replace(/[_-]/g, '');
+  return normalized === 'userid' || normalized === 'email';
+}
+
+export function hasCallerIdentity(url: URL, body: unknown): boolean {
+  for (const key of url.searchParams.keys()) {
+    if (isCallerIdentityKey(key)) {
+      return true;
+    }
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return false;
+  }
+  return Object.keys(body as Record<string, unknown>).some(isCallerIdentityKey);
+}
+
+export function jsonResponse(origin: string | null, body: unknown, status: number): Response {
+  const headers = corsHeadersFor(origin);
+  headers.set('Content-Type', 'application/json');
+  return new Response(JSON.stringify(body), { status, headers });
+}

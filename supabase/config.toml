@@ -1,9 +1,15 @@
 # Edge Function JWT settings. Stripe cannot send a Supabase JWT, so the webhook
 # must be invoked with verify_jwt = false. billing-status stays false so the
 # existing web client (email body, optional user JWT) can call it.
+# account-actions requires a user JWT. The function also checks the bearer with
+# auth.getUser and rejects a caller-supplied user id or email.
+# Do not pass --no-verify-jwt when deploying account-actions.
 
 [functions.stripe-webhook]
 verify_jwt = false
 
 [functions.billing-status]
 verify_jwt = false
+
+[functions.account-actions]
+verify_jwt = true
