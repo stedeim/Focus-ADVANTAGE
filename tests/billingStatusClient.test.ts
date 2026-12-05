@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { STORAGE_KEYS, readBoolean, writeBoolean } from '../src/lib/localStore';
-import { applyFetchedBillingStatus, fetchBillingStatus } from '../src/services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, fetchBillingStatus } from '../src/services/billing';
 
 type InvokeArgs = {
   name: string;
@@ -331,6 +331,20 @@ test('401 then retry network error keeps the cached Premium', async () => {
   assert.equal(refreshCalls.length, 1);
 });
 
+test('401 then retry 400 keeps the cached Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'fresh-token' } },
+    refreshCalls,
+    invokeResults: [httpError(401), httpError(400)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), null);
+  assert.equal(refreshCalls.length, 1);
+});
+
+
 test('App.tsx clears the localStorage Premium cache when the result is false', () => {
   installLocalStorage();
   writeBoolean(STORAGE_KEYS.premium, true);
@@ -344,6 +358,28 @@ test('App.tsx clears the localStorage Premium cache when the result is false', (
   applyFetchedBillingStatus(false, (premium) => {
     writeBoolean(STORAGE_KEYS.premium, premium);
   });
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
+});
+
+test('profile hydration does not restore Premium after billing-status false', () => {
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+
+  const recorded = applyFetchedBillingStatus(false, apply, { userId: 'user-1' });
+  assert.equal(isPremium, false);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.ok(recorded);
+  assert.equal(recorded.premium, false);
+
+  applyHydratedPremium(true, recorded, apply, 'user-1');
+  assert.equal(isPremium, false);
   assert.equal(readBoolean(STORAGE_KEYS.premium), false);
   assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
 });

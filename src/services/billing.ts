@@ -61,21 +61,70 @@ function invokeBillingStatus(client: BillingSessionClient, accessToken: string) 
   });
 }
 
+export type AppliedBillingStatus = {
+  premium: boolean;
+  appliedAt: number;
+  userId?: string;
+};
+
+export function recordAppliedBillingStatus(
+  premium: boolean,
+  options?: { appliedAt?: number; userId?: string },
+): AppliedBillingStatus {
+  const recorded: AppliedBillingStatus = {
+    premium,
+    appliedAt: options?.appliedAt ?? Date.now(),
+  };
+  if (options?.userId) {
+    recorded.userId = options.userId;
+  }
+  return recorded;
+}
+
 /**
  * Apply a billing-status result to app state and the localStorage Premium
  * cache. Null keeps the cache (network, missing session, 5xx, non-auth 4xx,
  * or a 5xx / network / non-auth 4xx after a 401/403 retry).
  * false must be written through so cancelled users lose Premium.
+ * A non-null result is recorded so later profile hydration can defer to it.
  */
 export function applyFetchedBillingStatus(
   serverPremium: boolean | null,
   apply: (premium: boolean) => void,
-): void {
+  options?: { userId?: string; appliedAt?: number },
+): AppliedBillingStatus | null {
   if (serverPremium === null) {
-    return;
+    return null;
   }
 
   apply(serverPremium);
+  return recordAppliedBillingStatus(serverPremium, options);
+}
+
+/**
+ * Profile or cloud hydration only turns Premium on. Once a 200 from
+ * billing-status has applied false for this user, that result is
+ * authoritative: a later hydration must not set Premium back to true.
+ */
+export function applyHydratedPremium(
+  profilePremium: boolean | undefined,
+  lastServerStatus: AppliedBillingStatus | null | undefined,
+  apply: (premium: boolean) => void,
+  userId?: string,
+): void {
+  if (!profilePremium) {
+    return;
+  }
+
+  if (
+    lastServerStatus &&
+    lastServerStatus.premium === false &&
+    (!userId || !lastServerStatus.userId || lastServerStatus.userId === userId)
+  ) {
+    return;
+  }
+
+  apply(true);
 }
 
 /**

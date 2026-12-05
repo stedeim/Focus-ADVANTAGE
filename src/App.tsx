@@ -12,7 +12,7 @@ import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { applyFetchedBillingStatus, fetchBillingStatus } from './services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, fetchBillingStatus, type AppliedBillingStatus } from './services/billing';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import { displayNameFromUser } from './lib/supabaseClient';
 import {
@@ -66,6 +66,7 @@ function AppMain() {
   const [billingRefreshToken, setBillingRefreshToken] = useState(0);
   const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
   const hydrateRequest = useRef(0);
+  const lastServerBilling = useRef<AppliedBillingStatus | null>(null);
 
   const cloudPending = Boolean(cloudUser && hydratedUserId !== cloudUser.id);
 
@@ -91,6 +92,7 @@ function AppMain() {
 
     if (!cloudUser) {
       setHydratedUserId(null);
+      lastServerBilling.current = null;
       const guest = readBoolean(STORAGE_KEYS.guest);
       setIsGuest(guest);
       setAuthenticated(guest);
@@ -156,10 +158,15 @@ function AppMain() {
         writeString(STORAGE_KEYS.streak, String(profile.streak));
       }
 
-      if (profile?.premium_active) {
-        setIsPremium(true);
-        writeBoolean(STORAGE_KEYS.premium, true);
-      }
+      applyHydratedPremium(
+        profile?.premium_active,
+        lastServerBilling.current,
+        (premium) => {
+          setIsPremium(premium);
+          writeBoolean(STORAGE_KEYS.premium, premium);
+        },
+        user.id,
+      );
 
       setHydratedUserId(user.id);
     };
@@ -203,11 +210,18 @@ function AppMain() {
         return;
       }
 
-      applyFetchedBillingStatus(serverPremium, (premium) => {
-        setIsPremium(premium);
-        writeBoolean(STORAGE_KEYS.premium, premium);
-        void saveProfile(cloudUser.id, { premium_active: premium });
-      });
+      const recorded = applyFetchedBillingStatus(
+        serverPremium,
+        (premium) => {
+          setIsPremium(premium);
+          writeBoolean(STORAGE_KEYS.premium, premium);
+          void saveProfile(cloudUser.id, { premium_active: premium });
+        },
+        { userId: cloudUser.id },
+      );
+      if (recorded) {
+        lastServerBilling.current = recorded;
+      }
     };
 
     void syncBillingStatus();
@@ -239,6 +253,7 @@ function AppMain() {
 
   const handleSignOut = async () => {
     hydrateRequest.current += 1;
+    lastServerBilling.current = null;
     await signOut();
     setHydratedUserId(null);
     setAuthenticated(false);
