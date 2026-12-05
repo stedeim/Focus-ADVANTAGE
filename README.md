@@ -123,7 +123,35 @@ In Xcode: set your Apple Developer team under **Signing & Capabilities**, pick a
 
 ## Stripe web billing (Premium)
 
-Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Quotemate Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
+Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
+
+`STRIPE_SECRET_KEY` and the webhook signing secret must come from the Focus Advantage Stripe account. Set `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` to that account's price and product ids. If both are empty, account deletion fails closed and does not cancel or purge.
+
+### account-actions response codes
+
+`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. If a cancel fails after that tag is written, the function clears the tag. A response that shows the tag is gone, with no cancelled subscription, is `failed_no_change`. A failed clear, or a clear whose response was lost, is `cancelled_not_deleted`. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count. A transient auth error on `preferences` or `save_preferences` uses the generic account-action error. It does not say "Nothing was removed."
+
+Checkout and `customer.subscription.created` compare `created` with `fa_account_deleted_at` in whole seconds. `created >= floor(fa_account_deleted_at)` is a new purchase, including a rebuy in the same second, because Stripe stores `created` as unix seconds. `invoice.paid`, `subscription.updated`, and `subscription.deleted` are still skipped when the subscription's created second is at or before that floored time. A tag with a missing or unparseable `fa_account_deleted_at` skips the write. If the customer is tagged and `created` cannot be resolved, the webhook returns 500 and writes nothing so Stripe retries, unless the subscription GET is a 404. A failed customer GET is the same 500 retry. A tagged `invoice.paid` or `invoice.payment_failed` with no subscription id — not on `object.subscription` and not on `parent.subscription_details.subscription` — skips with 200. The log line is the event type only.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 200 | | Account deleted. Body is `{ "deleted": true }`. |
+| 204 | | CORS preflight. |
+| 400 | | Bad request. A caller-supplied user id or email, or an unknown action. |
+| 401 | `unauthorized` | Missing or invalid bearer token. |
+| 401 | `email_unconfirmed` | The token's user exists, but `email_confirmed_at` is missing. |
+| 401 | `account_not_found` | The token's user no longer exists. |
+| 401 | `reauth_required` | Delete needs a sign-in within the last 10 minutes. |
+| 403 | `contact_support` | Billing identity does not match, or a subscription cannot be classified or mixes Focus Advantage and other items. Nothing was changed. |
+| 404 | | `ACCOUNT_ACTIONS_ENABLED` is not `true`. No auth or Stripe work. |
+| 405 | | Method other than POST. |
+| 409 | `subscription_confirmation_required` | An ongoing Focus Advantage subscription needs `confirm_cancel_subscription: true`. Nothing was changed. |
+| 500 | `failed_no_change` | Delete only. No tag remains, no subscription was cancelled, and no delete statement ran. This includes a cancel whose deletion tag was confirmed cleared, and a transient auth lookup before any delete step. |
+| 502 | `failed_no_change` | Same outcome when the failure was a Stripe error. |
+| 500 | | `preferences` or `save_preferences` failed, including a transient auth lookup. The message is the generic account-action error. |
+| 500 | `partial_purge` | No billing change, but at least one table delete ran, then a later step failed. |
+| 500 | `cancelled_not_deleted` | A deletion tag is still saved, a clear response was lost, or a subscription was cancelled, and a later step failed. |
+| 503 | `not_configured` | `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` are both empty. Nothing was changed. |
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
 
@@ -132,7 +160,8 @@ Signed-in checkout prefills the magic-link email. Guest checkout can still pay; 
 | Function | JWT | Role |
 | --- | --- | --- |
 | `stripe-webhook` | `verify_jwt=false` | Stripe signature required |
-| `billing-status` | `verify_jwt=false` | Reads `billing_statuses` by email (JWT email wins when present) |
+| `billing-status` | `verify_jwt=true` | Reads `billing_statuses` for the signed-in user |
+| `account-actions` | `verify_jwt=true` | Deletes the signed-in user after cancelling Focus Advantage billing |
 
 Webhook URL (exact):
 
@@ -144,21 +173,43 @@ Webhook URL (exact):
 supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
 ```
 
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. `STRIPE_SECRET_KEY` (or `STRIPE_API_KEY`) is used to look up customer email when a webhook payload does not include it.
+`STRIPE_SECRET_KEY` is required by `stripe-webhook` for every tombstone customer GET, not only when an email is missing from the payload. Without `STRIPE_SECRET_KEY` (and without `STRIPE_API_KEY` as a fallback), billing events return 500 and Stripe retries. `account-actions` reads `STRIPE_SECRET_KEY` only.
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform for both functions.
+
+Deploy checklist:
+
+| Function | Required secrets |
+| --- | --- |
+| `stripe-webhook` | `STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY` |
+| `account-actions` | `STRIPE_SECRET_KEY`, `ACCOUNT_ACTIONS_ENABLED` (`true` to run), and at least one of `FA_STRIPE_PRICE_IDS` or `FA_STRIPE_PRODUCT_IDS` |
+
+### Tests
+
+```bash
+deno test --allow-env supabase/functions/account-actions/ supabase/functions/stripe-webhook/retention_test.ts supabase/functions/stripe-webhook/webhook_apply_test.ts
+```
+
+### Merge order with PR #12
+
+PR #12 (`cursor/stripe-webhook-event-ordering-e030`) conflicts on `supabase/functions/stripe-webhook/index.ts`. This PR moved the billing write from that file into `process.ts`. Whichever PR merges second must re-apply the tombstone and retention guard onto the surviving webhook handler and re-run the tests that prove it:
+
+- `supabase/functions/stripe-webhook/retention_test.ts` — pay-before-signup still writes; a same-second rebuy clears the tag; invoice, updated, and deleted skip at or before the deletion second; a missing or unparseable `fa_account_deleted_at` skips; an unresolved `created` retries unless the subscription is a 404; a failed customer GET retries.
+- `supabase/functions/stripe-webhook/webhook_apply_test.ts` — a customer GET failure returns 500 and writes nothing; a missing Stripe secret does the same; `invoice.paid` skips a 404 and retries other lookup failures; a tagged invoice with no subscription id skips; `parent.subscription_details.subscription` is used when `object.subscription` is absent.
 
 ### Deploy
 
 ```bash
 supabase db push
 supabase functions deploy stripe-webhook --no-verify-jwt
-supabase functions deploy billing-status --no-verify-jwt
+supabase functions deploy billing-status
 ```
 
-Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
+Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor. Deploy `stripe-webhook` with **Verify JWT** turned **off**. Deploy `billing-status` with **Verify JWT** turned **on**.
 
 ### Stripe Dashboard webhook
 
-This repo does **not** register the endpoint. After deploy, in Stripe → Developers → Webhooks (Quotemate / `acct` used by Payment Link `plink_1UCrhwIntRZlTVTNWoWvMfzy`):
+This repo does **not** register the endpoint. After deploy, in the Focus Advantage Stripe account → Developers → Webhooks:
 
 1. Add endpoint URL `https://zsswidmafowdlwymuide.supabase.co/functions/v1/stripe-webhook`
 2. Events:

@@ -35,7 +35,13 @@ export const DeleteAccountPage: React.FC<DeleteAccountPageProps> = ({
 
     try {
       if (signedIn) {
-        const result = await deleteSignedInAccount();
+        const result = await deleteSignedInAccount({ confirmCancelSubscription: confirmed });
+        if (result.blocked) {
+          setAuthUserDeleted(false);
+          setStatus('error');
+          setMessage(result.error || 'Something went wrong. Email support and we will finish the deletion.');
+          return;
+        }
         setAuthUserDeleted(result.authUserDeleted);
         setStatus('done');
         setMessage(
