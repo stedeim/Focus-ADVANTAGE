@@ -129,9 +129,9 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage 
 
 ### account-actions response codes
 
-`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. If a cancel fails after that tag is written, the function clears the tag; a successful clear with no cancelled subscription is `failed_no_change`, and a failed clear is `cancelled_not_deleted`. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count.
+`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. If a cancel fails after that tag is written, the function clears the tag. A response that shows the tag is gone, with no cancelled subscription, is `failed_no_change`. A failed clear, or a clear whose response was lost, is `cancelled_not_deleted`. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count. A transient auth error on `preferences` or `save_preferences` uses the generic account-action error. It does not say "Nothing was removed."
 
-Checkout and `customer.subscription.created` compare `created` with `fa_account_deleted_at` in whole seconds. `created >= floor(fa_account_deleted_at)` is a new purchase, including a rebuy in the same second, because Stripe stores `created` as unix seconds. `invoice.paid`, `subscription.updated`, and `subscription.deleted` are still skipped when the subscription's created second is at or before that floored time. A tag with a missing or unparseable `fa_account_deleted_at` skips the write. If the customer is tagged and `created` cannot be resolved, the webhook returns 500 and writes nothing so Stripe retries, unless the subscription GET is a 404. A failed customer GET is the same 500 retry. The log line is the event type only.
+Checkout and `customer.subscription.created` compare `created` with `fa_account_deleted_at` in whole seconds. `created >= floor(fa_account_deleted_at)` is a new purchase, including a rebuy in the same second, because Stripe stores `created` as unix seconds. `invoice.paid`, `subscription.updated`, and `subscription.deleted` are still skipped when the subscription's created second is at or before that floored time. A tag with a missing or unparseable `fa_account_deleted_at` skips the write. If the customer is tagged and `created` cannot be resolved, the webhook returns 500 and writes nothing so Stripe retries, unless the subscription GET is a 404. A failed customer GET is the same 500 retry. A tagged `invoice.paid` or `invoice.payment_failed` with no subscription id — not on `object.subscription` and not on `parent.subscription_details.subscription` — skips with 200. The log line is the event type only.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |
@@ -146,10 +146,11 @@ Checkout and `customer.subscription.created` compare `created` with `fa_account_
 | 404 | | `ACCOUNT_ACTIONS_ENABLED` is not `true`. No auth or Stripe work. |
 | 405 | | Method other than POST. |
 | 409 | `subscription_confirmation_required` | An ongoing Focus Advantage subscription needs `confirm_cancel_subscription: true`. Nothing was changed. |
-| 500 | `failed_no_change` | No tag remains, no subscription was cancelled, and no delete statement ran. This includes a cancel failure whose deletion tag was rolled back, and a transient auth lookup (network or 5xx). |
+| 500 | `failed_no_change` | Delete only. No tag remains, no subscription was cancelled, and no delete statement ran. This includes a cancel whose deletion tag was confirmed cleared, and a transient auth lookup before any delete step. |
 | 502 | `failed_no_change` | Same outcome when the failure was a Stripe error. |
+| 500 | | `preferences` or `save_preferences` failed, including a transient auth lookup. The message is the generic account-action error. |
 | 500 | `partial_purge` | No billing change, but at least one table delete ran, then a later step failed. |
-| 500 | `cancelled_not_deleted` | A deletion tag is still saved, or a subscription was cancelled, and a later step failed. |
+| 500 | `cancelled_not_deleted` | A deletion tag is still saved, a clear response was lost, or a subscription was cancelled, and a later step failed. |
 | 503 | `not_configured` | `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` are both empty. Nothing was changed. |
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
@@ -160,6 +161,7 @@ Signed-in checkout prefills the magic-link email. Guest checkout can still pay; 
 | --- | --- | --- |
 | `stripe-webhook` | `verify_jwt=false` | Stripe signature required |
 | `billing-status` | `verify_jwt=true` | Reads `billing_statuses` for the signed-in user |
+| `account-actions` | `verify_jwt=true` | Deletes the signed-in user after cancelling Focus Advantage billing |
 
 Webhook URL (exact):
 
@@ -171,7 +173,29 @@ Webhook URL (exact):
 supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
 ```
 
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. The webhook also accepts `STRIPE_API_KEY` when `STRIPE_SECRET_KEY` is unset, and uses it only to look up a customer email missing from the payload. `account-actions` reads `STRIPE_SECRET_KEY` only. Also set `ACCOUNT_ACTIONS_ENABLED` to the string `true` before that function will run, plus `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS`.
+`STRIPE_SECRET_KEY` is required by `stripe-webhook` for every tombstone customer GET, not only when an email is missing from the payload. Without `STRIPE_SECRET_KEY` (and without `STRIPE_API_KEY` as a fallback), billing events return 500 and Stripe retries. `account-actions` reads `STRIPE_SECRET_KEY` only.
+
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform for both functions.
+
+Deploy checklist:
+
+| Function | Required secrets |
+| --- | --- |
+| `stripe-webhook` | `STRIPE_WEBHOOK_SECRET`, `STRIPE_SECRET_KEY` |
+| `account-actions` | `STRIPE_SECRET_KEY`, `ACCOUNT_ACTIONS_ENABLED` (`true` to run), and at least one of `FA_STRIPE_PRICE_IDS` or `FA_STRIPE_PRODUCT_IDS` |
+
+### Tests
+
+```bash
+deno test --allow-env supabase/functions/account-actions/ supabase/functions/stripe-webhook/retention_test.ts supabase/functions/stripe-webhook/webhook_apply_test.ts
+```
+
+### Merge order with PR #12
+
+PR #12 (`cursor/stripe-webhook-event-ordering-e030`) conflicts on `supabase/functions/stripe-webhook/index.ts`. This PR moved the billing write from that file into `process.ts`. Whichever PR merges second must re-apply the tombstone and retention guard onto the surviving webhook handler and re-run the tests that prove it:
+
+- `supabase/functions/stripe-webhook/retention_test.ts` — pay-before-signup still writes; a same-second rebuy clears the tag; invoice, updated, and deleted skip at or before the deletion second; a missing or unparseable `fa_account_deleted_at` skips; an unresolved `created` retries unless the subscription is a 404; a failed customer GET retries.
+- `supabase/functions/stripe-webhook/webhook_apply_test.ts` — a customer GET failure returns 500 and writes nothing; a missing Stripe secret does the same; `invoice.paid` skips a 404 and retries other lookup failures; a tagged invoice with no subscription id skips; `parent.subscription_details.subscription` is used when `object.subscription` is absent.
 
 ### Deploy
 

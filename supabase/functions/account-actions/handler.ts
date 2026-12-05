@@ -475,7 +475,15 @@ async function classifyOngoingSubscription(
   return current;
 }
 
-async function clearAccountDeleted(customerId: string, stripe: AccountDeps['stripe']): Promise<boolean> {
+/**
+ * 'cleared' only when the response shows the tag is gone.
+ * A thrown or unreadable result is ambiguous: the POST may have landed, so the
+ * caller must keep cancelled_not_deleted and must not report failed_no_change.
+ */
+async function clearAccountDeleted(
+  customerId: string,
+  stripe: AccountDeps['stripe'],
+): Promise<'cleared' | 'ambiguous'> {
   try {
     const result = await readStripe(stripe, `customers/${encodeURIComponent(customerId)}`, {
       method: 'POST',
@@ -485,12 +493,15 @@ async function clearAccountDeleted(customerId: string, stripe: AccountDeps['stri
       }),
     });
     if (result.missing) {
-      return false;
+      return 'ambiguous';
     }
     const metadata = asRecord(result.body.metadata);
-    return metadata?.fa_account_deleted !== 'true';
+    if (!metadata || metadata.fa_account_deleted === 'true') {
+      return 'ambiguous';
+    }
+    return 'cleared';
   } catch {
-    return false;
+    return 'ambiguous';
   }
 }
 
@@ -569,6 +580,14 @@ function failedNoChange(origin: string | null, error: unknown): Response {
   );
 }
 
+/** Auth failed before any delete step. Preferences must not use the deletion sentence. */
+function transientAuthResponse(origin: string | null, action: unknown, error: unknown): Response {
+  if (action === 'delete') {
+    return failedNoChange(origin, error);
+  }
+  return jsonResponse(origin, { error: GENERIC_ERROR }, 500);
+}
+
 function authFailure(origin: string | null, code: string, error: string): Response {
   return jsonResponse(origin, { error, code }, 401);
 }
@@ -605,6 +624,13 @@ export function createAccountHandler(deps: AccountDeps) {
       return authFailure(origin, UNAUTHORIZED_CODE, 'Unauthorized');
     }
 
+    const parsed = await readJsonBody(request);
+    if (!parsed.ok || hasCallerIdentity(new URL(request.url), parsed.body)) {
+      return jsonResponse(origin, { error: 'Bad request' }, 400);
+    }
+    const body = asRecord(parsed.body);
+    const action = body?.action;
+
     let verified: VerifiedUser | null = null;
     try {
       verified = await deps.verifyUser(token);
@@ -612,12 +638,8 @@ export function createAccountHandler(deps: AccountDeps) {
       if (error instanceof AuthFailure && error.code === 'account_not_found') {
         return authFailure(origin, ACCOUNT_NOT_FOUND_CODE, 'Account not found');
       }
-      if (error instanceof AuthFailure && error.code === 'transient') {
-        console.error('account-actions failed', error.name);
-        return failedNoChange(origin, error);
-      }
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      return failedNoChange(origin, error);
+      return transientAuthResponse(origin, action, error);
     }
 
     if (!verified?.id) {
@@ -631,13 +653,6 @@ export function createAccountHandler(deps: AccountDeps) {
       return authFailure(origin, UNAUTHORIZED_CODE, 'Unauthorized');
     }
     const userId = verified.id;
-
-    const parsed = await readJsonBody(request);
-    if (!parsed.ok || hasCallerIdentity(new URL(request.url), parsed.body)) {
-      return jsonResponse(origin, { error: 'Bad request' }, 400);
-    }
-    const body = asRecord(parsed.body);
-    const action = body?.action;
 
     try {
       if (action === 'preferences') {
@@ -724,7 +739,7 @@ export function createAccountHandler(deps: AccountDeps) {
       if (!cancelledAny && taggedCustomers.length > 0) {
         let rolledBack = true;
         for (const customerId of taggedCustomers) {
-          if (!await clearAccountDeleted(customerId, deps.stripe)) {
+          if (await clearAccountDeleted(customerId, deps.stripe) !== 'cleared') {
             rolledBack = false;
           }
         }

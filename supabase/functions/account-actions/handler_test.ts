@@ -4,6 +4,7 @@ import {
   ALLOWED_ORIGINS,
   CANCELLED_NOT_DELETED_MESSAGE,
   corsHeadersFor,
+  GENERIC_ERROR,
   PARTIAL_PURGE_MESSAGE,
   SUBSCRIPTION_CONFIRMATION_CODE,
 } from './http.ts';
@@ -917,6 +918,57 @@ Deno.test('a transient auth error is failed_no_change', async () => {
   assertEquals(response.status, 500, 'status');
   assertEquals(body.code, 'failed_no_change', 'code');
   assertEquals(body.code === 'unauthorized', false, 'not a 401');
+});
+
+Deno.test('a lost clear response stays cancelled_not_deleted', async () => {
+  let posts = 0;
+  const { handler } = deps({
+    stripe: (path, call) => {
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({ data: [activeSub()], has_more: false });
+      }
+      if ((call?.method ?? 'GET') === 'POST') {
+        posts += 1;
+        if (posts === 1) {
+          return Promise.resolve({
+            id: 'cus_1',
+            metadata: { fa_account_deleted: 'true', fa_account_deleted_at: '2026-06-01T00:00:00.000Z' },
+          });
+        }
+        return Promise.reject(new Error('socket hang up'));
+      }
+      if (call?.method === 'DELETE') {
+        throw new StripeCallError(500);
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'cancelled_not_deleted', 'ambiguous clear');
+  assertEquals(body.error, CANCELLED_NOT_DELETED_MESSAGE, 'exact message');
+  assertEquals(body.code === 'failed_no_change', false, 'not a clean rollback');
+});
+
+Deno.test('a transient auth error on preferences does not say nothing was removed', async () => {
+  const { handler } = deps({
+    verifyUser: () => Promise.reject(new AuthFailure('transient')),
+  });
+  for (const action of ['preferences', 'save_preferences']) {
+    const response = await handler(post({
+      action,
+      preferences: { tips: false, reminders: false, weekly_summary: false, timezone: 'UTC' },
+    }));
+    const body = await response.json();
+    assertEquals(response.status, 500, action);
+    assertEquals(body.error, GENERIC_ERROR, action);
+    assertEquals(body.code, undefined, action);
+    assertEquals(JSON.stringify(body).includes('Nothing was removed'), false, action);
+  }
 });
 
 Deno.test('classifyGetUserError treats network and 5xx as transient', () => {

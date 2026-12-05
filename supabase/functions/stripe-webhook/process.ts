@@ -188,14 +188,6 @@ async function emailFromStripeCustomer(customerId: string | null) {
   return normalizeEmail(customer?.email);
 }
 
-async function loadSubscription(subscriptionId: string | null) {
-  if (!subscriptionId) {
-    return null;
-  }
-  const loaded = await loadSubscriptionResult(subscriptionId);
-  return loaded.status === 'ok' ? loaded.body : null;
-}
-
 async function loadSubscriptionResult(subscriptionId: string): Promise<
   { status: 'ok'; body: JsonMap } | { status: 'missing' } | { status: 'failed' }
 > {
@@ -269,6 +261,21 @@ async function resolveEmail(
 
 function unixCreated(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+const INVOICE_EVENTS = new Set(['invoice.paid', 'invoice.payment_failed']);
+
+/** Invoice subscription id: object.subscription, then parent.subscription_details.subscription. */
+function invoiceSubscription(object: JsonMap): { id: string | null; embedded: JsonMap | null } {
+  const directId = asId(object.subscription);
+  const directEmbedded = asRecord(object.subscription);
+  if (directId || directEmbedded) {
+    return { id: directId, embedded: directEmbedded };
+  }
+  const parent = asRecord(object.parent);
+  const details = asRecord(parent?.subscription_details);
+  const nested = details?.subscription;
+  return { id: asId(nested), embedded: asRecord(nested) };
 }
 
 function customerIdOf(value: unknown): string | null {
@@ -514,8 +521,10 @@ async function upsertBilling(
 
 export async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMap) {
   const customerId = asId(object.customer);
+  const invoiceEvent = INVOICE_EVENTS.has(type);
+  const invoiceRef = invoiceEvent ? invoiceSubscription(object) : null;
   let subscriptionId =
-    asId(object.subscription) ||
+    (invoiceRef ? invoiceRef.id : asId(object.subscription)) ||
     (type.startsWith('customer.subscription') ? asId(object.id) : null);
   let subscription = type.startsWith('customer.subscription') ? object : null;
   let periodEnd = periodEndFrom(object);
@@ -527,7 +536,7 @@ export async function applyEvent(supabase: SupabaseClient, type: string, object:
 
   let subscriptionMissing = false;
   let subscriptionLookupFailed = false;
-  const embeddedSubscription = asRecord(object.subscription);
+  const embeddedSubscription = invoiceRef ? invoiceRef.embedded : asRecord(object.subscription);
   if (type.startsWith('customer.subscription')) {
     subscription = object;
   } else if (embeddedSubscription) {
@@ -570,6 +579,12 @@ export async function applyEvent(supabase: SupabaseClient, type: string, object:
   );
   const tagged = isAccountDeletedCustomer(customerRecord);
   const deletedAt = deletedAtFromCustomer(customerRecord);
+  // A tagged invoice with no subscription id cannot grow a created time on retry.
+  // Skip it (the caller returns 200) instead of asking Stripe to retry forever.
+  if (tagged && invoiceEvent && !subscriptionId && !subscription && !customerGetFailed) {
+    console.info('stripe billing write skipped', type);
+    return;
+  }
   const unresolved = tagged && createdUnix == null;
   const action = tombstoneAction({
     type,

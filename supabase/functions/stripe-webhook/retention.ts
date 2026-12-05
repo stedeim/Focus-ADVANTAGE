@@ -13,6 +13,9 @@
 // A missing or unparseable fa_account_deleted_at still skips. If the customer
 // is tagged and `created` cannot be resolved, the caller returns 500 and writes
 // nothing so Stripe retries, unless the subscription is a genuine 404.
+// invoice.paid and invoice.payment_failed with no subscription id at all
+// (neither object.subscription nor parent.subscription_details.subscription)
+// skip with 200. A 500 is only for a real customer or subscription lookup failure.
 
 const UPDATE_ONLY = new Set(['customer.subscription.deleted', 'customer.subscription.updated']);
 const REOPEN = new Set(['checkout.session.completed', 'customer.subscription.created']);
