@@ -185,14 +185,14 @@ export default function App() {
   }, [reviewNote]);
 
   useEffect(() => {
-    if (!authenticated || !userEmail || isGuest) {
+    if (!authenticated || isGuest || !cloudUser) {
       return;
     }
 
     const signal = { cancelled: false };
 
     const syncBillingStatus = async () => {
-      const serverPremium = await pollBillingStatus(userEmail, {
+      const serverPremium = await pollBillingStatus({
         attempts: awaitingCheckout ? 8 : 1,
         delayMs: 1500,
         signal,
@@ -217,7 +217,7 @@ export default function App() {
     return () => {
       signal.cancelled = true;
     };
-  }, [authenticated, awaitingCheckout, cloudUser, isGuest, userEmail, billingRefreshToken]);
+  }, [authenticated, awaitingCheckout, cloudUser, isGuest, billingRefreshToken]);
 
   const handleOnboardingComplete = (answers: OnboardingAnswers) => {
     setOnboarded(true);

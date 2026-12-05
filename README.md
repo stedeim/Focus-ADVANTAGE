@@ -132,7 +132,7 @@ Signed-in checkout prefills the magic-link email. Guest checkout can still pay; 
 | Function | JWT | Role |
 | --- | --- | --- |
 | `stripe-webhook` | `verify_jwt=false` | Stripe signature required |
-| `billing-status` | `verify_jwt=false` | Reads `billing_statuses` by email (JWT email wins when present) |
+| `billing-status` | `verify_jwt=true` | POST + OPTIONS. `auth.getUser` on the bearer token. Lookup is the verified user's email (`billing_statuses` has no user id). Rejects any `email` query or body field. Response is `{ premium_active, current_period_end }` only. |
 
 Webhook URL (exact):
 
@@ -149,12 +149,15 @@ supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
 ### Deploy
 
 ```bash
-supabase db push
 supabase functions deploy stripe-webhook --no-verify-jwt
-supabase functions deploy billing-status --no-verify-jwt
+supabase functions deploy billing-status --project-ref zsswidmafowdlwymuide
 ```
 
-Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
+`billing-status` must be deployed **without** `--no-verify-jwt`. That flag would override `supabase/config.toml` and leave the function public. The config sets `verify_jwt = true`, and the handler also checks the bearer with `auth.getUser`. The web client sends the session access token and does not send an email. This lock does not change the database, so it does not need `supabase db push` or `supabase link`.
+
+CORS echoes `Origin` only for `https://focusadvantage.io`, `https://www.focusadvantage.io`, `capacitor://localhost`, `https://localhost`, `http://localhost`, `http://localhost:3000` (Vite), and `app://localhost` (`ios.scheme` `App` in `capacitor.config.ts`). Other origins get no `Access-Control-Allow-Origin` header. Responses include `Vary: Origin`.
+
+Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy `stripe-webhook` with **Verify JWT** off and `billing-status` with **Verify JWT** on.
 
 ### Stripe Dashboard webhook
 
