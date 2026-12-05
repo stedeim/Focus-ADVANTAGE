@@ -191,14 +191,14 @@ function AppMain() {
   }, [reviewNote]);
 
   useEffect(() => {
-    if (!authenticated || !userEmail || isGuest) {
+    if (!authenticated || isGuest || !cloudUser) {
       return;
     }
 
     let cancelled = false;
 
     const syncBillingStatus = async () => {
-      const serverPremium = await fetchBillingStatus(userEmail);
+      const serverPremium = await fetchBillingStatus();
       if (cancelled || serverPremium === null) {
         return;
       }
@@ -216,7 +216,7 @@ function AppMain() {
     return () => {
       cancelled = true;
     };
-  }, [authenticated, cloudUser, isGuest, userEmail, billingRefreshToken]);
+  }, [authenticated, cloudUser, isGuest, billingRefreshToken]);
 
   const handleOnboardingComplete = (answers: OnboardingAnswers) => {
     setOnboarded(true);
