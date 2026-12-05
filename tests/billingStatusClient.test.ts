@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 import { STORAGE_KEYS, readBoolean, writeBoolean } from '../src/lib/localStore';
-import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, type AppliedBillingStatus } from '../src/services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, shouldDropCacheOnAuthEvent, shouldDropCacheOnUserChange, type AppliedBillingStatus } from '../src/services/billing';
 
 type InvokeArgs = {
   name: string;
@@ -464,8 +464,11 @@ test('a null last billing status still allows profile hydration to apply Premium
 
 test('sign-out clears focus_premium, isPremium and lastServerBilling', () => {
   const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const hookSource = fs.readFileSync(new URL('../src/hooks/useSupabaseSession.ts', import.meta.url), 'utf8');
+  assert.match(hookSource, /onAuthStateChange\(\((?:event|_event), session\)/);
+  assert.match(hookSource, /setAuthEvent\(event\)/);
   assert.match(appSource, /const handleSignOut[\s\S]*?dropCachedPremium\(\)/);
-  assert.match(appSource, /if \(!cloudUser\)[\s\S]*?dropCachedPremium\(\)/);
+  assert.match(appSource, /shouldDropCacheOnAuthEvent\(authEvent\)[\s\S]*?dropCachedPremium\(\)/);
   assert.match(appSource, /const handleGuestLogin[\s\S]*?dropCachedPremium\(\)/);
 
   const paths = ['explicit sign-out', 'SIGNED_OUT', 'switch to guest'];
@@ -493,4 +496,170 @@ test('sign-out clears focus_premium, isPremium and lastServerBilling', () => {
     assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false', path);
     assert.equal(lastServerBilling.current, null, path);
   }
+});
+
+test('a null initial session while offline after token expiry keeps cached Premium', () => {
+  const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const lostSession = appSource.match(/if \(!cloudUser\) \{[\s\S]*?return;\n    \}/);
+  assert.ok(lostSession);
+  assert.match(lostSession[0], /shouldDropCacheOnAuthEvent\(authEvent\)/);
+  assert.match(lostSession[0], /dropCachedPremium\(\)/);
+  // The drop is gated on the auth event; a null INITIAL_SESSION must not
+  // fall through to clearCachedPremium on its own.
+  assert.equal(lostSession[0].includes('shouldDropCacheOnAuthEvent(authEvent)'), true);
+
+  for (const event of [null, undefined, 'INITIAL_SESSION', 'TOKEN_REFRESHED', 'SIGNED_IN', '']) {
+    assert.equal(shouldDropCacheOnAuthEvent(event), false, String(event));
+  }
+
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const lastServerBilling: { current: AppliedBillingStatus | null } = {
+    current: {
+      premium: true,
+      appliedAt: 1,
+      userId: 'user-1',
+    },
+  };
+
+  // Reload / first mount: getSession and INITIAL_SESSION are null because
+  // the access token has expired and the refresh is offline or 5xx. The
+  // refresh token is still stored. The cache must stay.
+  if (shouldDropCacheOnAuthEvent('INITIAL_SESSION') || shouldDropCacheOnAuthEvent(null)) {
+    clearCachedPremium((premium) => {
+      isPremium = premium;
+      writeBoolean(STORAGE_KEYS.premium, premium);
+    }, lastServerBilling);
+  }
+
+  assert.equal(isPremium, true);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'true');
+  assert.equal(lastServerBilling.current?.premium, true);
+  assert.equal(lastServerBilling.current?.userId, 'user-1');
+});
+
+test('an explicit SIGNED_OUT event clears cached Premium', () => {
+  assert.equal(shouldDropCacheOnAuthEvent('SIGNED_OUT'), true);
+
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const lastServerBilling: { current: AppliedBillingStatus | null } = {
+    current: {
+      premium: true,
+      appliedAt: 1,
+      userId: 'user-1',
+    },
+  };
+
+  if (shouldDropCacheOnAuthEvent('SIGNED_OUT')) {
+    clearCachedPremium((premium) => {
+      isPremium = premium;
+      writeBoolean(STORAGE_KEYS.premium, premium);
+    }, lastServerBilling);
+  }
+
+  assert.equal(isPremium, false);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
+  assert.equal(lastServerBilling.current, null);
+});
+
+test('a user switch mid-hydrate clears the cache and ignores the stale hydrate', () => {
+  const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(
+    appSource,
+    /shouldDropCacheOnUserChange\(cloudUser\.id, cachedOwnerId\)[\s\S]*?dropCachedPremium\(\)[\s\S]*?const requestId = \+\+hydrateRequest\.current/,
+  );
+  assert.match(appSource, /if \(hydrateRequest\.current !== requestId\) \{\s*return;/);
+
+  assert.equal(shouldDropCacheOnUserChange('user-b', 'user-a'), true);
+  assert.equal(shouldDropCacheOnUserChange('user-a', 'user-a'), false);
+  assert.equal(shouldDropCacheOnUserChange('user-b', null), false);
+  assert.equal(shouldDropCacheOnUserChange(null, 'user-a'), false);
+
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const lastServerBilling: { current: AppliedBillingStatus | null } = {
+    current: {
+      premium: true,
+      appliedAt: 1,
+      userId: 'user-a',
+    },
+  };
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+
+  const hydrateState = { requestId: 0 };
+  const ownerId = 'user-a';
+  const requestA = ++hydrateState.requestId;
+
+  // Confirmed switch to user-b before user-a's hydrate finishes.
+  assert.equal(shouldDropCacheOnUserChange('user-b', ownerId), true);
+  clearCachedPremium(apply, lastServerBilling);
+  const requestB = ++hydrateState.requestId;
+
+  assert.equal(isPremium, false);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(lastServerBilling.current, null);
+  assert.equal(requestB, requestA + 1);
+
+  // Stale hydrate for user-a must be ignored and must not restore Premium.
+  if (hydrateState.requestId === requestA) {
+    applyHydratedPremium(true, lastServerBilling.current, apply, 'user-a');
+  }
+
+  assert.equal(hydrateState.requestId === requestA, false);
+  assert.equal(isPremium, false);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
+});
+
+test('a guest login mid-hydrate cancels it', () => {
+  const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  const guestFn = appSource.match(/const handleGuestLogin = \(\) => \{[\s\S]*?\n  \};/);
+  assert.ok(guestFn);
+  assert.match(guestFn[0], /hydrateRequest\.current \+= 1/);
+  assert.match(guestFn[0], /dropCachedPremium\(\)/);
+
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const lastServerBilling: { current: AppliedBillingStatus | null } = {
+    current: {
+      premium: true,
+      appliedAt: 1,
+      userId: 'user-a',
+    },
+  };
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+
+  const hydrateState = { requestId: 1 };
+  const requestA = hydrateState.requestId;
+
+  // Guest login cancels the in-flight hydrate and drops the cache.
+  hydrateState.requestId += 1;
+  clearCachedPremium(apply, lastServerBilling);
+
+  if (hydrateState.requestId === requestA) {
+    applyHydratedPremium(true, lastServerBilling.current, apply, 'user-a');
+  }
+
+  assert.equal(hydrateState.requestId === requestA, false);
+  assert.equal(isPremium, false);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
+  assert.equal(lastServerBilling.current, null);
 });

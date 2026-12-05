@@ -12,7 +12,7 @@ import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, type AppliedBillingStatus } from './services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, shouldDropCacheOnAuthEvent, shouldDropCacheOnUserChange, type AppliedBillingStatus } from './services/billing';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import { displayNameFromUser } from './lib/supabaseClient';
 import {
@@ -49,7 +49,7 @@ export default function App() {
 }
 
 function AppMain() {
-  const { ready: sessionReady, user: cloudUser, configured: supabaseConfigured, signOut } = useSupabaseSession();
+  const { ready: sessionReady, user: cloudUser, authEvent, configured: supabaseConfigured, signOut } = useSupabaseSession();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [onboarded, setOnboarded] = useState(() => readBoolean(STORAGE_KEYS.onboarded));
   const [authenticated, setAuthenticated] = useState(() => readBoolean(STORAGE_KEYS.guest));
@@ -66,6 +66,7 @@ function AppMain() {
   const [billingRefreshToken, setBillingRefreshToken] = useState(0);
   const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
   const hydrateRequest = useRef(0);
+  const hydrateUserId = useRef<string | null>(null);
   const lastServerBilling = useRef<AppliedBillingStatus | null>(null);
 
   const dropCachedPremium = () => {
@@ -98,14 +99,19 @@ function AppMain() {
     }
 
     if (!cloudUser) {
-      // SIGNED_OUT and any other loss of session: drop cached Premium and
-      // cancel an in-flight hydrate so it cannot restore the last user.
-      hydrateRequest.current += 1;
-      setHydratedUserId(null);
-      dropCachedPremium();
-      const guest = readBoolean(STORAGE_KEYS.guest);
-      setIsGuest(guest);
-      setAuthenticated(guest);
+      // Drop the cache only on an explicit SIGNED_OUT event. A null
+      // INITIAL_SESSION, a transient null, or getSession() returning
+      // null after the access token has expired (offline or a 5xx)
+      // must not touch focus_premium, isPremium, or lastServerBilling.
+      if (shouldDropCacheOnAuthEvent(authEvent)) {
+        hydrateRequest.current += 1;
+        hydrateUserId.current = null;
+        setHydratedUserId(null);
+        dropCachedPremium();
+        const guest = readBoolean(STORAGE_KEYS.guest);
+        setIsGuest(guest);
+        setAuthenticated(guest);
+      }
       return;
     }
 
@@ -113,11 +119,18 @@ function AppMain() {
       return;
     }
 
-    if (hydratedUserId && hydratedUserId !== cloudUser.id) {
+    const cachedOwnerId =
+      hydrateUserId.current ?? hydratedUserId ?? lastServerBilling.current?.userId ?? null;
+
+    // A confirmed different user id counts as a sign-out of the previous
+    // user. Drop the cache immediately and cancel the in-flight hydrate
+    // for the old user so its result cannot restore their Premium.
+    if (shouldDropCacheOnUserChange(cloudUser.id, cachedOwnerId)) {
       dropCachedPremium();
     }
 
     const requestId = ++hydrateRequest.current;
+    hydrateUserId.current = cloudUser.id;
     const user = cloudUser;
 
     const hydrate = async () => {
@@ -186,7 +199,7 @@ function AppMain() {
     };
 
     void hydrate();
-  }, [cloudUser, hydratedUserId, sessionReady]);
+  }, [authEvent, cloudUser, hydratedUserId, sessionReady]);
 
   useEffect(() => {
     if (authenticated && userEmail) {
@@ -256,6 +269,9 @@ function AppMain() {
   };
 
   const handleGuestLogin = () => {
+    hydrateRequest.current += 1;
+    hydrateUserId.current = null;
+    setHydratedUserId(null);
     dropCachedPremium();
     setAuthenticated(true);
     setIsGuest(true);
@@ -268,6 +284,7 @@ function AppMain() {
 
   const handleSignOut = async () => {
     hydrateRequest.current += 1;
+    hydrateUserId.current = null;
     dropCachedPremium();
     await signOut();
     setHydratedUserId(null);

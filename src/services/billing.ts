@@ -127,10 +127,41 @@ export function applyHydratedPremium(
   apply(true);
 }
 
+
 /**
- * Drop cached Premium on sign-out, a SIGNED_OUT session, or a switch to
- * guest, so the next user on the device starts from not-Premium until
- * their own billing-status 200 arrives.
+ * Cached Premium is dropped on an explicit SIGNED_OUT event only, not
+ * on a null INITIAL_SESSION, a transient null, or getSession() returning
+ * null after the access token has expired (the refresh token may still
+ * be stored). The user's own sign-out and a guest switch call
+ * clearCachedPremium directly. Authoritative server answers (a 200 with
+ * false, or a 401/403 after refresh-and-retry with the network up) are
+ * applied by applyFetchedBillingStatus, not this helper.
+ */
+export function shouldDropCacheOnAuthEvent(event: string | null | undefined): boolean {
+  return event === 'SIGNED_OUT';
+}
+
+/**
+ * A confirmed different user id counts as a sign-out of the previous
+ * user (the cached owner). The new id must be non-null and different
+ * from the in-flight hydrate user, the last hydrated user, or the user
+ * id on the last applied billing-status 200. A missing owner does not
+ * drop the cache (same-user reload, or a null initial session).
+ */
+export function shouldDropCacheOnUserChange(
+  newUserId: string | null | undefined,
+  cachedOwnerId: string | null | undefined,
+): boolean {
+  return Boolean(newUserId && cachedOwnerId && newUserId !== cachedOwnerId);
+}
+
+/**
+ * Drop cached Premium only on an explicit sign-out (a SIGNED_OUT event,
+ * the user's own sign-out, or a guest switch) or a confirmed different
+ * user id, so the next user on the device starts from not-Premium until
+ * their own billing-status 200 arrives. A null INITIAL_SESSION, a
+ * transient null session, or a missing / expired session while offline
+ * must not call this.
  */
 export function clearCachedPremium(
   apply: (premium: boolean) => void,
