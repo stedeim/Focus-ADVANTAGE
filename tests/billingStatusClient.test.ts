@@ -245,6 +245,92 @@ test('other 4xx keeps the cached Premium', async () => {
   assert.equal(await fetchBillingStatus(client), null);
 });
 
+test('403 then refresh success applies the retry 200', async () => {
+  const calls: InvokeArgs[] = [];
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'fresh-token' } },
+    calls,
+    refreshCalls,
+    invokeResults: [
+      httpError(403),
+      { data: { premium_active: true, current_period_end: null }, error: null },
+    ],
+  });
+
+  assert.equal(await fetchBillingStatus(client), true);
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer expired-token');
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer fresh-token');
+});
+
+test('403 then refresh fail clears Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: null, error: { message: 'refresh failed' } },
+    refreshCalls,
+    invokeResults: [httpError(403)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), false);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('403 then retry 403 clears Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'still-bad-token' } },
+    refreshCalls,
+    invokeResults: [httpError(403), httpError(403)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), false);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('401 then retry 403 clears Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'still-bad-token' } },
+    refreshCalls,
+    invokeResults: [httpError(401), httpError(403)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), false);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('401 then retry 5xx keeps the cached Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'fresh-token' } },
+    refreshCalls,
+    invokeResults: [httpError(401), httpError(503)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), null);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('401 then retry network error keeps the cached Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'fresh-token' } },
+    refreshCalls,
+    invokeResults: [httpError(401), new Error('network down')],
+  });
+
+  assert.equal(await fetchBillingStatus(client), null);
+  assert.equal(refreshCalls.length, 1);
+});
+
 test('App.tsx clears the localStorage Premium cache when the result is false', () => {
   installLocalStorage();
   writeBoolean(STORAGE_KEYS.premium, true);

@@ -63,7 +63,8 @@ function invokeBillingStatus(client: BillingSessionClient, accessToken: string) 
 
 /**
  * Apply a billing-status result to app state and the localStorage Premium
- * cache. Null keeps the cache (network, missing session, 5xx, other 4xx).
+ * cache. Null keeps the cache (network, missing session, 5xx, non-auth 4xx,
+ * or a 5xx / network / non-auth 4xx after a 401/403 retry).
  * false must be written through so cancelled users lose Premium.
  */
 export function applyFetchedBillingStatus(
@@ -84,9 +85,11 @@ export function applyFetchedBillingStatus(
  *
  * Returns:
  * - true/false from any 200 (missing or malformed premium_active is false)
- * - false after a 401 if token refresh or the single retry fails
+ * - after a 401 or 403: refresh the session once and retry. A 200 on retry
+ *   is applied. false only if the refresh fails or the retry returns 401
+ *   or 403. A retry 5xx, network error, or non-auth 4xx is null (keep cache)
  * - null (keep the localStorage Premium cache) for a missing session,
- *   a network error, a 5xx, or any other 4xx
+ *   a network error, a 5xx, or any 4xx other than 401/403
  *
  * This does not throw.
  */
@@ -133,21 +136,31 @@ async function resolveBillingResponse(
     return premiumFromBody(result.data);
   }
 
-  if (status === 401) {
-    return retryAfterUnauthorized(client);
+  if (isAuthStatus(status)) {
+    return retryAfterAuthError(client);
   }
 
   return null;
 }
 
-async function retryAfterUnauthorized(client: BillingSessionClient): Promise<boolean> {
+function isAuthStatus(status: number): boolean {
+  return status === 401 || status === 403;
+}
+
+async function retryAfterAuthError(client: BillingSessionClient): Promise<boolean | null> {
+  let accessToken: string | undefined;
+
   try {
     const { data, error } = await client.auth.refreshSession();
-    const accessToken = data.session?.access_token;
+    accessToken = data.session?.access_token;
     if (error || !accessToken) {
       return false;
     }
+  } catch {
+    return false;
+  }
 
+  try {
     const retry = await invokeBillingStatus(client, accessToken);
     if (!retry.error) {
       return premiumFromBody(retry.data);
@@ -158,8 +171,12 @@ async function retryAfterUnauthorized(client: BillingSessionClient): Promise<boo
       return premiumFromBody(retry.data);
     }
 
-    return false;
+    if (retryStatus !== null && isAuthStatus(retryStatus)) {
+      return false;
+    }
+
+    return null;
   } catch {
-    return false;
+    return null;
   }
 }
