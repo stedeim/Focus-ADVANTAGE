@@ -30,7 +30,6 @@ import {
 import { migrateLocalToCloud, recordFocusSession, saveProfile } from './services/cloudProfile';
 import { useAppPath } from './hooks/useAppPath';
 import { LEGAL_ROUTES } from './lib/brand';
-import { PrivacyPage } from './pages/PrivacyPage';
 import { TermsPage } from './pages/TermsPage';
 
 type TabId = 'dashboard' | 'timer';
@@ -39,7 +38,6 @@ const GUEST_USER = { email: 'guest@focusadvantage.app', name: 'Guest User' };
 
 export default function App() {
   const legalPath = useAppPath();
-  if (legalPath === LEGAL_ROUTES.privacy) return <PrivacyPage />;
   if (legalPath === LEGAL_ROUTES.terms) return <TermsPage />;
   return <AppMain />;
 }

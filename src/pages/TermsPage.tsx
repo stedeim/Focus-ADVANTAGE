@@ -63,9 +63,7 @@ export const TermsPage: React.FC = () => (
 
     <LegalSection title="Privacy and deletion">
       <p>
-        Our{' '}
-        <AppLink to={LEGAL_ROUTES.privacy} className="text-gold underline">Privacy Policy</AppLink>{' '}
-        explains how we handle your data. You can delete your account in the app, as described on the{' '}
+        Our Privacy Policy explains how we handle your data. You can delete your account in the app, as described on the{' '}
         <AppLink to={LEGAL_ROUTES.deleteAccount} className="text-gold underline">Delete account</AppLink> page.
       </p>
     </LegalSection>

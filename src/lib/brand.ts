@@ -4,7 +4,7 @@ export const COMPANY_ADDRESS = 'Unit 317, 2116 27 Avenue NE, Calgary AB T2E 7A6'
 export const SUPPORT_EMAIL = 'hello@focusadvantage.io';
 export const SITE_URL = 'https://focusadvantage.io';
 /**
- * Last-updated date shown on /privacy and /terms.
+ * Last-updated date shown on /terms.
  * Stamped at Vite build time (the calendar date of the build in America/Edmonton).
  * On a Vercel production build that is the deploy date. To pin a date at merge
  * instead, set VITE_LEGAL_LAST_UPDATED to a "D Month YYYY" string (example:
@@ -17,14 +17,12 @@ export const SUPPORT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURICompon
 export const DELETE_ACCOUNT_MAILTO = `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent('Delete my Focus Advantage account')}`;
 
 export const LEGAL_ROUTES = {
-  privacy: '/privacy',
   terms: '/terms',
   support: '/support',
   deleteAccount: '/delete-account',
 } as const;
 
 export const LEGAL_LINKS = [
-  { to: LEGAL_ROUTES.privacy, label: 'Privacy' },
   { to: LEGAL_ROUTES.terms, label: 'Terms' },
   { to: LEGAL_ROUTES.support, label: 'Support' },
   { to: LEGAL_ROUTES.deleteAccount, label: 'Delete account' },
