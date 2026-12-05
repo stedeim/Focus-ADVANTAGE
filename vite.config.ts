@@ -8,6 +8,17 @@ function legalLastUpdatedDate(env: Record<string, string>): string {
   if (override && override !== '[LAST UPDATED: set at deploy]') {
     return override;
   }
+  // Vercel sets VERCEL_ENV=production on production builds. Fail those builds
+  // if the date is not pinned, so a later rebuild cannot silently change
+  // "Last updated". Set VITE_LEGAL_LAST_UPDATED in the Vercel project
+  // Production environment to a "D Month YYYY" string (example: "5 December 2026")
+  // before deploying.
+  const vercelEnv = process.env.VERCEL_ENV || env.VERCEL_ENV;
+  if (vercelEnv === 'production') {
+    throw new Error(
+      'VITE_LEGAL_LAST_UPDATED must be set for a Vercel production build to a "D Month YYYY" date (example: "5 December 2026").',
+    );
+  }
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: 'America/Edmonton',
     day: 'numeric',

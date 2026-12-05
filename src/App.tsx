@@ -32,6 +32,8 @@ import { useAppPath } from './hooks/useAppPath';
 import { LEGAL_ROUTES } from './lib/brand';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { TermsPage } from './pages/TermsPage';
+import { SupportPage } from './pages/SupportPage';
+import { DeleteAccountPage } from './pages/DeleteAccountPage';
 
 type TabId = 'dashboard' | 'timer';
 
@@ -41,6 +43,8 @@ export default function App() {
   const legalPath = useAppPath();
   if (legalPath === LEGAL_ROUTES.privacy) return <PrivacyPage />;
   if (legalPath === LEGAL_ROUTES.terms) return <TermsPage />;
+  if (legalPath === LEGAL_ROUTES.support) return <SupportPage />;
+  if (legalPath === LEGAL_ROUTES.deleteAccount) return <DeleteAccountPage />;
   return <AppMain />;
 }
 

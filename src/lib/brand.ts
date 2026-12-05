@@ -6,10 +6,11 @@ export const SITE_URL = 'https://focusadvantage.io';
 /**
  * Last-updated date shown on /privacy and /terms.
  * Stamped at Vite build time (the calendar date of the build in America/Edmonton).
- * On a Vercel production build that is the deploy date. To pin a date at merge
- * instead, set VITE_LEGAL_LAST_UPDATED to a "D Month YYYY" string (example:
- * "5 December 2026"). The literal placeholder "[LAST UPDATED: set at deploy]"
- * is never rendered.
+ * Preview and local builds fall back to today's date in America/Edmonton.
+ * A Vercel production build (VERCEL_ENV=production) fails if
+ * VITE_LEGAL_LAST_UPDATED is unset, so the date must be pinned at deploy
+ * to a "D Month YYYY" string (example: "5 December 2026"). The literal
+ * placeholder "[LAST UPDATED: set at deploy]" is never rendered.
  */
 export const LEGAL_LAST_UPDATED = import.meta.env.VITE_LEGAL_LAST_UPDATED;
 
