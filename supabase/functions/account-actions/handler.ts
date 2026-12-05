@@ -19,6 +19,7 @@ import {
   CANCELLED_NOT_DELETED_CODE,
   CONTACT_SUPPORT_CODE,
   corsHeadersFor,
+  FAILED_NO_CHANGE_CODE,
   GENERIC_ERROR,
   hasCallerIdentity,
   jsonResponse,
@@ -412,10 +413,18 @@ function cancelledNotDeleted(origin: string | null): Response {
   return jsonResponse(
     origin,
     {
-      error: 'Your subscription was cancelled, but the account was not deleted.',
+      error: 'Your billing was changed, but the account was not deleted.',
       code: CANCELLED_NOT_DELETED_CODE,
     },
     500,
+  );
+}
+
+function failedNoChange(origin: string | null, error: unknown): Response {
+  return jsonResponse(
+    origin,
+    { error: 'Nothing was removed.', code: FAILED_NO_CHANGE_CODE },
+    error instanceof StripeCallError ? 502 : 500,
   );
 }
 
@@ -520,7 +529,7 @@ export function createAccountHandler(deps: AccountDeps) {
       if (error instanceof BillingIdentityError) {
         return contactSupport(origin);
       }
-      return jsonResponse(origin, { error: GENERIC_ERROR }, 502);
+      return failedNoChange(origin, error);
     }
 
     if (found.blocking.length > 0 && !confirmCancel) {
@@ -534,25 +543,29 @@ export function createAccountHandler(deps: AccountDeps) {
       );
     }
 
-    let cancelled = 0;
+    // A written fa_account_deleted tag counts as a change. If a later cancel,
+    // purge, or deleteUser fails, the code is cancelled_not_deleted rather than
+    // failed_no_change, even when no subscription cancel has succeeded yet.
+    let changed = false;
     try {
       const deletedAt = new Date().toISOString();
       for (const customerId of found.faCustomerIds) {
         await markAccountDeleted(customerId, deletedAt, deps.stripe);
+        changed = true;
       }
       for (const subscription of found.blocking) {
         await cancelSubscription(subscription.id, deps.stripe);
-        cancelled += 1;
+        changed = true;
       }
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      if (cancelled > 0) {
+      if (changed) {
         return cancelledNotDeleted(origin);
       }
       if (error instanceof BillingIdentityError) {
         return contactSupport(origin);
       }
-      return jsonResponse(origin, { error: GENERIC_ERROR }, 502);
+      return failedNoChange(origin, error);
     }
 
     const purgeRequest = {
@@ -563,6 +576,7 @@ export function createAccountHandler(deps: AccountDeps) {
     };
     try {
       await deps.purgeAccount(purgeRequest);
+      changed = true;
       // A subscription.deleted webhook can insert billing rows after the first purge.
       // Purge again immediately before deleteUser. The webhook also refuses those inserts.
       await deps.purgeAccount(purgeRequest);
@@ -570,10 +584,10 @@ export function createAccountHandler(deps: AccountDeps) {
       return jsonResponse(origin, { deleted: true }, 200);
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      if (cancelled > 0) {
+      if (changed) {
         return cancelledNotDeleted(origin);
       }
-      return jsonResponse(origin, { error: GENERIC_ERROR }, 500);
+      return failedNoChange(origin, error);
     }
   };
 }

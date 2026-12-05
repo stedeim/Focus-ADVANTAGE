@@ -49,7 +49,7 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
     });
   } catch (fetchError) {
     console.warn('account-actions request failed', fetchError instanceof Error ? fetchError.name : 'unknown');
-    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+    return deletionBlocked('The account could not be deleted. Please try again.');
   }
 
   let payload: { code?: string; deleted?: unknown } = {};
@@ -59,8 +59,11 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
     payload = {};
   }
 
+  if (payload.code === 'failed_no_change') {
+    return deletionBlocked('Nothing was removed. Please try again.');
+  }
   if (payload.code === 'cancelled_not_deleted') {
-    return deletionBlocked('Your subscription was cancelled, but the account was not deleted. Please try again.');
+    return deletionBlocked('Your billing was changed, but the account was not deleted. Please try again.');
   }
   if (payload.code === 'contact_support') {
     return deletionBlocked('We could not match this account to its billing record. Email support to finish deleting the account.');
@@ -76,12 +79,12 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
   }
   if (!response.ok) {
     console.warn('account-actions failed', response.status);
-    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+    return deletionBlocked('The account could not be deleted. Please try again.');
   }
 
   const deleted = payload.deleted === true;
   if (!deleted) {
-    return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
+    return deletionBlocked('The account could not be deleted. Please try again.');
   }
 
   try {

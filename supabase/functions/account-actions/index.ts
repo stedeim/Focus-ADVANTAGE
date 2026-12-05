@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
 import type { EmailPreferences } from '../_shared/accountPolicy.ts';
 import { createAccountHandler, StripeCallError, type StripeCall, type VerifiedUser } from './handler.ts';
-import { GENERIC_ERROR, jsonResponse, normalizeEmail } from './http.ts';
+import { FAILED_NO_CHANGE_CODE, jsonResponse, normalizeEmail } from './http.ts';
 import { purgeUserData, schemaGap, type Db, type DbError } from './purge.ts';
 
 function requiredEnv(name: string): string {
@@ -233,6 +233,6 @@ Deno.serve(async (request) => {
     return await handler(request);
   } catch (error) {
     console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-    return jsonResponse(request.headers.get('Origin'), { error: GENERIC_ERROR }, 500);
+    return jsonResponse(request.headers.get('Origin'), { error: 'Nothing was removed.', code: FAILED_NO_CHANGE_CODE }, 500);
   }
 });

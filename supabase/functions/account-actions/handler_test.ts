@@ -2,7 +2,6 @@ import { createAccountHandler, StripeCallError, type AccountDeps, type StripeCal
 import {
   ALLOWED_ORIGINS,
   corsHeadersFor,
-  GENERIC_ERROR,
   SUBSCRIPTION_CONFIRMATION_CODE,
 } from './http.ts';
 
@@ -260,9 +259,9 @@ Deno.test('Stripe cancel failure deletes nothing', async () => {
     },
   });
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
-  assertEquals(response.status, 502, 'status');
   const body = await response.json();
-  assertEquals(body, { error: GENERIC_ERROR }, 'generic body');
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'cancelled_not_deleted', 'tag was written before the cancel failed');
   assertEquals(JSON.stringify(body).includes('stripe'), false, 'no stripe detail');
   assertEquals(order.includes('cancel'), true, 'cancel was attempted');
   assertEquals(order.includes('purge'), false, 'purge');
@@ -645,7 +644,9 @@ Deno.test('a cancel response that is not canceled deletes nothing', async () => 
     },
   });
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
-  assertEquals(response.status, 502, 'status');
+  const body = await response.json();
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'cancelled_not_deleted', 'tag was already written');
   assertEquals(seen, [], 'no purge');
 });
 
@@ -675,9 +676,63 @@ Deno.test('a deletion-marker failure purges nothing and cancels nothing', async 
     },
   });
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
   assertEquals(response.status, 502, 'status');
+  assertEquals(body.code, 'failed_no_change', 'code');
+  assertEquals(body.error, 'Nothing was removed.', 'message');
   assertEquals(seen.includes('DELETE'), false, 'no cancel');
   assertEquals(seen.includes('purge'), false, 'no purge');
   assertEquals(seen.includes('deleteUser'), false, 'no deleteUser');
   assertEquals(seen.includes('POST'), true, 'marker was attempted');
+});
+
+Deno.test('a Stripe discovery failure is failed_no_change and changes nothing', async () => {
+  const seen: string[] = [];
+  const { handler } = deps({
+    stripe: () => {
+      seen.push('stripe');
+      throw new StripeCallError(500);
+    },
+    purgeAccount: () => {
+      seen.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      seen.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
+  assertEquals(response.status, 502, 'status');
+  assertEquals(body.code, 'failed_no_change', 'code');
+  assertEquals(seen, ['stripe'], 'no tag, cancel, purge, or deleteUser');
+});
+
+Deno.test('a purge failure before any Stripe change is failed_no_change', async () => {
+  const { handler } = deps({
+    lookupBilling: () => Promise.resolve({ customerIds: [], subscriptionIds: [] }),
+    stripe: (path) => {
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [], has_more: false });
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+    purgeAccount: () => Promise.reject(new Error('purge')),
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'failed_no_change', 'code');
+  assertEquals(body.error, 'Nothing was removed.', 'message');
+});
+
+Deno.test('a purge failure after cancel is cancelled_not_deleted', async () => {
+  const { handler } = deps({
+    purgeAccount: () => Promise.reject(new Error('purge')),
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'cancelled_not_deleted', 'code');
 });

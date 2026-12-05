@@ -22,6 +22,7 @@ export const GENERIC_ERROR = 'The account action could not be completed.';
 export const SUBSCRIPTION_CONFIRMATION_CODE = 'subscription_confirmation_required';
 export const NOT_CONFIGURED_CODE = 'not_configured';
 export const CANCELLED_NOT_DELETED_CODE = 'cancelled_not_deleted';
+export const FAILED_NO_CHANGE_CODE = 'failed_no_change';
 export const CONTACT_SUPPORT_CODE = 'contact_support';
 export const REAUTH_REQUIRED_CODE = 'reauth_required';
 

@@ -127,6 +127,26 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage 
 
 `STRIPE_SECRET_KEY` and the webhook signing secret must come from the Focus Advantage Stripe account. Set `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` to that account's price and product ids. If both are empty, account deletion fails closed and does not cancel or purge.
 
+### account-actions response codes
+
+`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a change: if any later step fails, the code is `cancelled_not_deleted`, not `failed_no_change`.
+
+| HTTP | Code | Meaning |
+| --- | --- | --- |
+| 200 | | Account deleted. Body is `{ "deleted": true }`. |
+| 204 | | CORS preflight. |
+| 400 | | Bad request. A caller-supplied user id or email, or an unknown action. |
+| 401 | | Missing or invalid bearer token, or the email is not confirmed. |
+| 401 | `reauth_required` | Delete needs a sign-in within the last 10 minutes. |
+| 403 | `contact_support` | Stripe customer email does not match the signed-in user. Nothing was changed. |
+| 404 | | `ACCOUNT_ACTIONS_ENABLED` is not `true`. No auth or Stripe work. |
+| 405 | | Method other than POST. |
+| 409 | `subscription_confirmation_required` | An ongoing Focus Advantage subscription needs `confirm_cancel_subscription: true`. Nothing was changed. |
+| 500 | `failed_no_change` | Delete failed before any tag, cancel, purge, or user delete. Nothing was removed. |
+| 502 | `failed_no_change` | Same, when the failure was a Stripe error (discovery, or the deletion tag itself failed before it was saved). |
+| 500 | `cancelled_not_deleted` | The deletion tag was saved, a subscription was cancelled, or rows were purged, and a later step failed. The auth user is still there. |
+| 503 | `not_configured` | `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` are both empty. Nothing was changed. |
+
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
 
 ### Edge Functions
