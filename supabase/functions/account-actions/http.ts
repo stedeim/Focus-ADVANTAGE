@@ -23,8 +23,18 @@ export const SUBSCRIPTION_CONFIRMATION_CODE = 'subscription_confirmation_require
 export const NOT_CONFIGURED_CODE = 'not_configured';
 export const CANCELLED_NOT_DELETED_CODE = 'cancelled_not_deleted';
 export const FAILED_NO_CHANGE_CODE = 'failed_no_change';
+export const PARTIAL_PURGE_CODE = 'partial_purge';
 export const CONTACT_SUPPORT_CODE = 'contact_support';
 export const REAUTH_REQUIRED_CODE = 'reauth_required';
+export const UNAUTHORIZED_CODE = 'unauthorized';
+export const EMAIL_UNCONFIRMED_CODE = 'email_unconfirmed';
+export const ACCOUNT_NOT_FOUND_CODE = 'account_not_found';
+
+export const CANCELLED_NOT_DELETED_MESSAGE =
+  'Your account was not deleted. Your billing may have changed, and some of your data may have been removed. Try again, or email hello@focusadvantage.io.';
+export const PARTIAL_PURGE_MESSAGE =
+  'Your account was not deleted, and some of your data may have been removed. Try again, or email hello@focusadvantage.io.';
+export const FAILED_NO_CHANGE_MESSAGE = 'Nothing was removed.';
 
 export function corsHeadersFor(origin: string | null): Headers {
   const headers = new Headers();

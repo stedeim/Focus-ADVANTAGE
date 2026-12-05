@@ -63,7 +63,10 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
     return deletionBlocked('Nothing was removed. Please try again.');
   }
   if (payload.code === 'cancelled_not_deleted') {
-    return deletionBlocked('Your billing was changed, but the account was not deleted. Please try again.');
+    return deletionBlocked('Your account was not deleted. Your billing may have changed, and some of your data may have been removed. Try again, or email hello@focusadvantage.io.');
+  }
+  if (payload.code === 'partial_purge') {
+    return deletionBlocked('Your account was not deleted, and some of your data may have been removed. Try again, or email hello@focusadvantage.io.');
   }
   if (payload.code === 'contact_support') {
     return deletionBlocked('We could not match this account to its billing record. Email support to finish deleting the account.');

@@ -129,22 +129,25 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage 
 
 ### account-actions response codes
 
-`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a change: if any later step fails, the code is `cancelled_not_deleted`, not `failed_no_change`.
+`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |
 | 200 | | Account deleted. Body is `{ "deleted": true }`. |
 | 204 | | CORS preflight. |
 | 400 | | Bad request. A caller-supplied user id or email, or an unknown action. |
-| 401 | | Missing or invalid bearer token, or the email is not confirmed. |
+| 401 | `unauthorized` | Missing or invalid bearer token. |
+| 401 | `email_unconfirmed` | The token's user exists, but `email_confirmed_at` is missing. |
+| 401 | `account_not_found` | The token's user no longer exists. |
 | 401 | `reauth_required` | Delete needs a sign-in within the last 10 minutes. |
-| 403 | `contact_support` | Stripe customer email does not match the signed-in user. Nothing was changed. |
+| 403 | `contact_support` | Billing identity does not match, or a subscription cannot be classified or mixes Focus Advantage and other items. Nothing was changed. |
 | 404 | | `ACCOUNT_ACTIONS_ENABLED` is not `true`. No auth or Stripe work. |
 | 405 | | Method other than POST. |
 | 409 | `subscription_confirmation_required` | An ongoing Focus Advantage subscription needs `confirm_cancel_subscription: true`. Nothing was changed. |
-| 500 | `failed_no_change` | Delete failed before any tag, cancel, purge, or user delete. Nothing was removed. |
-| 502 | `failed_no_change` | Same, when the failure was a Stripe error (discovery, or the deletion tag itself failed before it was saved). |
-| 500 | `cancelled_not_deleted` | The deletion tag was saved, a subscription was cancelled, or rows were purged, and a later step failed. The auth user is still there. |
+| 500 | `failed_no_change` | No tag, cancel, purge delete, or user delete happened. |
+| 502 | `failed_no_change` | Same outcome when the failure was a Stripe error. |
+| 500 | `partial_purge` | No billing change, but at least one table delete ran, then a later step failed. |
+| 500 | `cancelled_not_deleted` | A deletion tag was saved or a subscription was cancelled, and a later step failed. |
 | 503 | `not_configured` | `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` are both empty. Nothing was changed. |
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.

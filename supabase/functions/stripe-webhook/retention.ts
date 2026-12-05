@@ -1,41 +1,27 @@
-// Billing writes are not tied to whether an auth user exists. A Payment Link
-// purchase can arrive before the person creates an account, and those events
-// must still create rows.
+// Payment Link purchases can arrive before an account exists, so a missing auth
+// user does not block a billing write.
 //
-// Writes are skipped only when the Stripe customer is marked
-// fa_account_deleted=true. subscription.updated and subscription.deleted also
-// never insert: if the row is already gone, they do not recreate it.
+// fa_account_deleted blocks events that belong to the deleted account.
+// checkout.session.completed and customer.subscription.created that were created
+// after fa_account_deleted_at are a new purchase: write them and clear the marker.
+// invoice.paid, subscription.updated and subscription.deleted are skipped only
+// when the subscription's created time is at or before fa_account_deleted_at.
+//
+// A customer GET that fails is not a decision. The webhook returns 500 and
+// writes nothing so Stripe retries the event.
 
 const UPDATE_ONLY = new Set(['customer.subscription.deleted', 'customer.subscription.updated']);
-
-export const PAY_BEFORE_SIGNUP_EVENTS = [
-  'checkout.session.completed',
+const REOPEN = new Set(['checkout.session.completed', 'customer.subscription.created']);
+const SUBSCRIPTION_SCOPED = new Set([
   'invoice.paid',
-  'customer.subscription.created',
-] as const;
-
-export const DELETED_CUSTOMER_EVENTS = [
-  'checkout.session.completed',
-  'invoice.paid',
-  'customer.subscription.created',
   'customer.subscription.updated',
   'customer.subscription.deleted',
-] as const;
+]);
+
+export type TombstoneAction = 'write' | 'skip' | 'write_and_clear' | 'retry';
 
 export function isUpdateOnlySubscriptionEvent(type: string): boolean {
   return UPDATE_ONLY.has(type);
-}
-
-/** null means the event did not include customer metadata, so the caller retrieves the customer. */
-export function expandedAccountDeleted(customer: unknown): boolean | null {
-  if (!customer || typeof customer !== 'object') {
-    return null;
-  }
-  const metadata = (customer as { metadata?: unknown }).metadata;
-  if (!metadata || typeof metadata !== 'object') {
-    return null;
-  }
-  return isAccountDeletedCustomer(customer);
 }
 
 export function isAccountDeletedCustomer(customer: unknown): boolean {
@@ -50,27 +36,58 @@ export function isAccountDeletedCustomer(customer: unknown): boolean {
   return flag === true || flag === 'true';
 }
 
-/**
- * A customer id with no expanded object has to be retrieved.
- * getFailed is true only when that GET itself errors. The write then proceeds
- * (fail open) so a Stripe lookup outage cannot drop a real purchase.
- * A successful GET is trusted: fa_account_deleted=true skips the write.
- */
-export function accountDeletedAfterGet(getFailed: boolean, retrieved: unknown): boolean {
-  if (getFailed) {
-    return false;
+export function deletedAtFromCustomer(customer: unknown): string | null {
+  if (!isAccountDeletedCustomer(customer)) {
+    return null;
   }
-  return isAccountDeletedCustomer(retrieved);
+  const metadata = (customer as { metadata?: { fa_account_deleted_at?: unknown } }).metadata;
+  const at = metadata?.fa_account_deleted_at;
+  return typeof at === 'string' && at.trim() ? at.trim() : null;
+}
+
+/** null means the event did not include customer metadata, so the caller retrieves the customer. */
+export function expandedAccountDeleted(customer: unknown): boolean | null {
+  if (!customer || typeof customer !== 'object') {
+    return null;
+  }
+  const metadata = (customer as { metadata?: unknown }).metadata;
+  if (!metadata || typeof metadata !== 'object') {
+    return null;
+  }
+  return isAccountDeletedCustomer(customer);
+}
+
+export function tombstoneAction(input: {
+  type: string;
+  deletedAt: string | null;
+  createdUnix: number | null;
+  getFailed: boolean;
+}): TombstoneAction {
+  if (input.getFailed) {
+    return 'retry';
+  }
+  if (!input.deletedAt) {
+    return 'write';
+  }
+  const deletedMs = Date.parse(input.deletedAt);
+  const createdMs = input.createdUnix == null ? null : input.createdUnix * 1000;
+  const comparable = createdMs != null && Number.isFinite(deletedMs);
+  const newer = comparable && createdMs > deletedMs;
+  const olderOrEqual = comparable && createdMs <= deletedMs;
+
+  if (REOPEN.has(input.type)) {
+    return newer ? 'write_and_clear' : 'skip';
+  }
+  if (SUBSCRIPTION_SCOPED.has(input.type)) {
+    return olderOrEqual ? 'skip' : 'write';
+  }
+  return olderOrEqual ? 'skip' : 'write';
 }
 
 export function billingWritePlan(
   type: string,
-  accountDeleted: boolean,
   hasExistingRow: boolean,
 ): 'upsert' | 'update' | 'skip' {
-  if (accountDeleted) {
-    return 'skip';
-  }
   if (isUpdateOnlySubscriptionEvent(type)) {
     return hasExistingRow ? 'update' : 'skip';
   }

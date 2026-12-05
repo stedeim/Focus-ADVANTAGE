@@ -1,4 +1,4 @@
-import { purgeUserData, schemaGap, type Db, type DbError, type PurgeInput } from './purge.ts';
+import { PurgeError, purgeUserData, schemaGap, type Db, type DbError, type PurgeInput } from './purge.ts';
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -100,6 +100,14 @@ Deno.test('a billing delete failure aborts and is not treated as success', async
     threw = error instanceof Error && error.name === 'PurgeError';
   }
   assert(threw, 'purge throws');
+  assertEquals((await (async () => {
+    try {
+      await purgeUserData(db, input);
+      return false;
+    } catch (error) {
+      return error instanceof PurgeError && error.touched === true;
+    }
+  })()), true, 'an earlier successful delete counts as touched');
   assertEquals(
     calls.some((call) => call.table === 'newsletter_signups'),
     false,

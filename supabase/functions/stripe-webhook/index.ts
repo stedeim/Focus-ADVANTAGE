@@ -1,5 +1,12 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { accountDeletedAfterGet, billingWritePlan, expandedAccountDeleted, isUpdateOnlySubscriptionEvent } from './retention.ts';
+import { billingWritePlan, deletedAtFromCustomer, expandedAccountDeleted, isUpdateOnlySubscriptionEvent, tombstoneAction } from './retention.ts';
+
+class CustomerLookupError extends Error {
+  constructor(readonly eventType: string) {
+    super('customer_lookup_failed');
+    this.name = 'CustomerLookupError';
+  }
+}
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -233,6 +240,10 @@ async function resolveEmail(
   return emailFromStripeCustomer(customerId);
 }
 
+function unixCreated(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
 function customerIdOf(value: unknown): string | null {
   if (typeof value === 'string' && value.startsWith('cus_')) {
     return value;
@@ -241,39 +252,70 @@ function customerIdOf(value: unknown): string | null {
   return typeof record?.id === 'string' && record.id.startsWith('cus_') ? record.id : null;
 }
 
-/**
- * Read fa_account_deleted from an expanded customer on the event.
- * If the event only has a customer id, retrieve that customer once.
- * A failed GET fails open (returns false): the billing write proceeds so a
- * Stripe lookup error cannot drop a Payment Link purchase made before signup.
- * A successful GET is trusted, including fa_account_deleted=true, which skips
- * the write.
- */
-async function accountDeletedMarker(object: JsonMap): Promise<boolean> {
+async function retrieveCustomer(customerId: string): Promise<JsonMap> {
+  const secret = optionalEnv('STRIPE_SECRET_KEY') || optionalEnv('STRIPE_API_KEY');
+  if (!secret) {
+    throw new CustomerLookupError('customer');
+  }
+  const response = await fetch(`https://api.stripe.com/v1/customers/${encodeURIComponent(customerId)}`, {
+    headers: { Authorization: `Bearer ${secret}` },
+  });
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new CustomerLookupError('customer');
+  }
+  const body = asRecord(await response.json());
+  if (!body) {
+    throw new CustomerLookupError('customer');
+  }
+  return body;
+}
+
+async function loadCustomerRecord(object: JsonMap, eventType: string): Promise<unknown | null> {
   const customer = object.customer;
-  const expanded = expandedAccountDeleted(customer);
-  if (expanded !== null) {
-    return expanded;
+  if (expandedAccountDeleted(customer) !== null) {
+    return customer;
   }
   const customerId = customerIdOf(customer);
   if (!customerId) {
-    return false;
+    return null;
   }
+  try {
+    return await retrieveCustomer(customerId);
+  } catch (error) {
+    if (error instanceof CustomerLookupError) {
+      throw new CustomerLookupError(eventType);
+    }
+    throw new CustomerLookupError(eventType);
+  }
+}
+
+async function clearAccountDeleted(customerId: string, eventType: string) {
   const secret = optionalEnv('STRIPE_SECRET_KEY') || optionalEnv('STRIPE_API_KEY');
   if (!secret) {
-    return accountDeletedAfterGet(true, null);
+    console.info('stripe tombstone clear failed', eventType);
+    return;
   }
   try {
     const response = await fetch(`https://api.stripe.com/v1/customers/${encodeURIComponent(customerId)}`, {
-      headers: { Authorization: `Bearer ${secret}` },
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${secret}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: new URLSearchParams({
+        'metadata[fa_account_deleted]': '',
+        'metadata[fa_account_deleted_at]': '',
+      }),
     });
     if (!response.ok) {
       await response.body?.cancel();
-      return accountDeletedAfterGet(true, null);
+      console.info('stripe tombstone clear failed', eventType);
+      return;
     }
-    return accountDeletedAfterGet(false, await response.json());
+    await response.body?.cancel();
   } catch {
-    return accountDeletedAfterGet(true, null);
+    console.info('stripe tombstone clear failed', eventType);
   }
 }
 
@@ -341,7 +383,6 @@ async function upsertBilling(
     fullName: string | null;
     subscriptionStatus: string | null;
     eventType: string;
-    accountDeleted: boolean;
   },
 ) {
   const now = new Date().toISOString();
@@ -360,17 +401,12 @@ async function upsertBilling(
     billingPayload.current_period_end = input.periodEnd;
   }
 
-  if (input.accountDeleted) {
-    console.info('stripe billing write skipped', input.eventType);
-    return;
-  }
-
   if (isUpdateOnlySubscriptionEvent(input.eventType)) {
     const billingRow = await supabase.from('billing_statuses').select('email').eq('email', input.email).maybeSingle();
     if (billingRow.error) {
       throw new Error('billing lookup failed');
     }
-    if (billingWritePlan(input.eventType, false, Boolean(billingRow.data)) === 'update') {
+    if (billingWritePlan(input.eventType, Boolean(billingRow.data)) === 'update') {
       const { error } = await supabase.from('billing_statuses').update(billingPayload).eq('email', input.email);
       if (error) {
         throw new Error('billing update failed');
@@ -387,7 +423,7 @@ async function upsertBilling(
     const customerRow = await supabase.from('customers').select('id').eq('email', input.email).maybeSingle();
     if (customerRow.error) {
       console.error('Failed to read customer', customerRow.error.message);
-    } else if (billingWritePlan(input.eventType, false, Boolean(customerRow.data)) === 'update') {
+    } else if (billingWritePlan(input.eventType, Boolean(customerRow.data)) === 'update') {
       const { error } = await supabase
         .from('customers')
         .update({
@@ -408,7 +444,7 @@ async function upsertBilling(
         .maybeSingle();
       if (subscriptionRow.error) {
         console.error('Failed to read subscription', subscriptionRow.error.message);
-      } else if (billingWritePlan(input.eventType, false, Boolean(subscriptionRow.data)) === 'update') {
+      } else if (billingWritePlan(input.eventType, Boolean(subscriptionRow.data)) === 'update') {
         const { error } = await supabase
           .from('subscriptions')
           .update({
@@ -477,10 +513,25 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     return;
   }
 
-  const accountDeleted = await accountDeletedMarker(object);
-  if (accountDeleted) {
+  const customerRecord = await loadCustomerRecord(object, type);
+  const createdUnix = unixCreated(
+    type === 'checkout.session.completed' ? object.created : subscription?.created,
+  );
+  const action = tombstoneAction({
+    type,
+    deletedAt: deletedAtFromCustomer(customerRecord),
+    createdUnix,
+    getFailed: false,
+  });
+  if (action === 'skip') {
     console.info('stripe billing write skipped', type);
     return;
+  }
+  if (action === 'write_and_clear') {
+    const customerId = customerIdOf(object.customer) || customerIdOf(customerRecord);
+    if (customerId) {
+      await clearAccountDeleted(customerId, type);
+    }
   }
 
   let premiumActive = false;
@@ -510,7 +561,6 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     fullName,
     subscriptionStatus: status,
     eventType: type,
-    accountDeleted,
   });
 }
 
@@ -562,7 +612,11 @@ Deno.serve(async (request) => {
     await recordEvent(supabase, eventId, type);
     return jsonResponse({ received: true });
   } catch (error) {
-    console.error('stripe-webhook failed', error);
-    return jsonResponse({ error: error instanceof Error ? error.message : 'Webhook processing failed' }, 400);
+    if (error instanceof CustomerLookupError) {
+      console.info('stripe customer lookup failed', error.eventType);
+      return jsonResponse({ error: 'customer lookup failed' }, 500);
+    }
+    console.error('stripe-webhook failed', error instanceof Error ? error.name : 'unknown');
+    return jsonResponse({ error: 'Webhook processing failed' }, 400);
   }
 });

@@ -16,18 +16,26 @@ import {
 } from '../_shared/accountPolicy.ts';
 import {
   bearerToken,
+  ACCOUNT_NOT_FOUND_CODE,
   CANCELLED_NOT_DELETED_CODE,
+  CANCELLED_NOT_DELETED_MESSAGE,
   CONTACT_SUPPORT_CODE,
   corsHeadersFor,
+  EMAIL_UNCONFIRMED_CODE,
   FAILED_NO_CHANGE_CODE,
+  FAILED_NO_CHANGE_MESSAGE,
   GENERIC_ERROR,
   hasCallerIdentity,
   jsonResponse,
   normalizeEmail,
   NOT_CONFIGURED_CODE,
+  PARTIAL_PURGE_CODE,
+  PARTIAL_PURGE_MESSAGE,
   REAUTH_REQUIRED_CODE,
   SUBSCRIPTION_CONFIRMATION_CODE,
+  UNAUTHORIZED_CODE,
 } from './http.ts';
+import { PurgeError } from './purge.ts';
 
 const MAX_BODY_CHARS = 16_384;
 const MAX_STRIPE_PAGES = 10;
@@ -48,6 +56,29 @@ export class BillingIdentityError extends Error {
     super('billing_identity');
     this.name = 'BillingIdentityError';
   }
+}
+
+export class AccountSupportError extends Error {
+  constructor() {
+    super('subscription_unclassified');
+    this.name = 'AccountSupportError';
+  }
+}
+
+export class AuthFailure extends Error {
+  constructor(readonly code: 'account_not_found') {
+    super(code);
+    this.name = 'AuthFailure';
+  }
+}
+
+export function isUserNotFound(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) {
+    return false;
+  }
+  const code = (error.code ?? '').toLowerCase();
+  const message = (error.message ?? '').toLowerCase();
+  return code === 'user_not_found' || message.includes('user not found') || message.includes('user from sub claim');
 }
 
 export type VerifiedUser = {
@@ -92,7 +123,7 @@ export type AccountDeps = {
   verifyUser: (token: string) => Promise<VerifiedUser | null>;
   lookupBilling: (email: string, userId: string) => Promise<BillingHints>;
   stripe: (path: string, call?: StripeCall) => Promise<unknown>;
-  purgeAccount: (request: PurgeRequest) => Promise<void>;
+  purgeAccount: (request: PurgeRequest) => Promise<{ touched?: boolean } | void>;
   deleteAuthUser: (userId: string) => Promise<void>;
   readPreferences: (userId: string) => Promise<unknown>;
   savePreferences: (userId: string, preferences: ReturnType<typeof validatePreferences>) => Promise<void>;
@@ -341,21 +372,82 @@ async function blockingSubscriptions(
     seen.set(subscription.id, subscription);
   }
 
-  const blocking = [...seen.values()].filter((subscription) =>
+  const classified: StripeSubscription[] = [];
+  for (const subscription of seen.values()) {
+    if (!isOngoingSubscription(subscription.status)) {
+      classified.push(subscription);
+      continue;
+    }
+    classified.push(await classifyOngoingSubscription(subscription, stripe, allowlist));
+  }
+
+  const blocking = classified.filter((subscription) =>
     isOngoingSubscription(subscription.status) &&
-    subscription.items.some((item) => isFocusAdvantageItem(item, allowlist))
+    subscription.items.length > 0 &&
+    subscription.items.every((item) => isFocusAdvantageItem(item, allowlist))
   );
-  const faCustomerIds = [...new Set(
-    [...seen.values()]
-      .filter((subscription) => subscription.items.some((item) => isFocusAdvantageItem(item, allowlist)))
-      .map((subscription) => subscription.customer),
-  )];
+  const faCustomerIds = [...new Set(blocking.map((subscription) => subscription.customer))];
   return {
     blocking,
     faCustomerIds,
     customerIds: [...customers.keys()],
     subscriptionIds: [...seen.keys()],
   };
+}
+
+function itemsNeedLookup(items: SubscriptionItem[]): boolean {
+  return items.length === 0 || items.some((item) => !item.priceId && !item.productId);
+}
+
+function subscriptionShape(items: SubscriptionItem[], allowlist: ProductAllowlist): 'fa' | 'other' | 'mixed' | 'unknown' {
+  if (items.length === 0) {
+    return 'unknown';
+  }
+  let fa = false;
+  let other = false;
+  for (const item of items) {
+    if (!item.priceId && !item.productId) {
+      return 'unknown';
+    }
+    if (isFocusAdvantageItem(item, allowlist)) {
+      fa = true;
+    } else {
+      other = true;
+    }
+  }
+  if (fa && other) {
+    return 'mixed';
+  }
+  if (fa) {
+    return 'fa';
+  }
+  if (other) {
+    return 'other';
+  }
+  return 'unknown';
+}
+
+async function classifyOngoingSubscription(
+  subscription: StripeSubscription,
+  stripe: AccountDeps['stripe'],
+  allowlist: ProductAllowlist,
+): Promise<StripeSubscription> {
+  let current = subscription;
+  if (itemsNeedLookup(current.items)) {
+    const expanded = await readStripe(
+      stripe,
+      `subscriptions/${encodeURIComponent(current.id)}?${new URLSearchParams({ 'expand[]': 'items.data.price' })}`,
+    );
+    if (expanded.missing) {
+      throw new AccountSupportError();
+    }
+    current = subscriptionFrom(expanded.body);
+  }
+  const shape = subscriptionShape(current.items, allowlist);
+  if (shape === 'unknown' || shape === 'mixed') {
+    throw new AccountSupportError();
+  }
+  return current;
 }
 
 async function markAccountDeleted(customerId: string, deletedAt: string, stripe: AccountDeps['stripe']) {
@@ -412,10 +504,15 @@ function preferenceError(error: unknown): string | null {
 function cancelledNotDeleted(origin: string | null): Response {
   return jsonResponse(
     origin,
-    {
-      error: 'Your billing was changed, but the account was not deleted.',
-      code: CANCELLED_NOT_DELETED_CODE,
-    },
+    { error: CANCELLED_NOT_DELETED_MESSAGE, code: CANCELLED_NOT_DELETED_CODE },
+    500,
+  );
+}
+
+function partialPurge(origin: string | null): Response {
+  return jsonResponse(
+    origin,
+    { error: PARTIAL_PURGE_MESSAGE, code: PARTIAL_PURGE_CODE },
     500,
   );
 }
@@ -423,9 +520,13 @@ function cancelledNotDeleted(origin: string | null): Response {
 function failedNoChange(origin: string | null, error: unknown): Response {
   return jsonResponse(
     origin,
-    { error: 'Nothing was removed.', code: FAILED_NO_CHANGE_CODE },
+    { error: FAILED_NO_CHANGE_MESSAGE, code: FAILED_NO_CHANGE_CODE },
     error instanceof StripeCallError ? 502 : 500,
   );
+}
+
+function authFailure(origin: string | null, code: string, error: string): Response {
+  return jsonResponse(origin, { error, code }, 401);
 }
 
 function contactSupport(origin: string | null): Response {
@@ -457,20 +558,29 @@ export function createAccountHandler(deps: AccountDeps) {
 
     const token = bearerToken(request.headers.get('Authorization'));
     if (!token) {
-      return jsonResponse(origin, { error: 'Unauthorized' }, 401);
+      return authFailure(origin, UNAUTHORIZED_CODE, 'Unauthorized');
     }
 
     let verified: VerifiedUser | null = null;
     try {
       verified = await deps.verifyUser(token);
     } catch (error) {
+      if (error instanceof AuthFailure && error.code === 'account_not_found') {
+        return authFailure(origin, ACCOUNT_NOT_FOUND_CODE, 'Account not found');
+      }
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      return jsonResponse(origin, { error: GENERIC_ERROR }, 500);
+      return failedNoChange(origin, error);
     }
 
-    const email = normalizeEmail(verified?.email);
-    if (!verified?.id || !verified.emailConfirmed || !email) {
-      return jsonResponse(origin, { error: 'Unauthorized' }, 401);
+    if (!verified?.id) {
+      return authFailure(origin, UNAUTHORIZED_CODE, 'Unauthorized');
+    }
+    if (!verified.emailConfirmed) {
+      return authFailure(origin, EMAIL_UNCONFIRMED_CODE, 'Email is not confirmed');
+    }
+    const email = normalizeEmail(verified.email);
+    if (!email) {
+      return authFailure(origin, UNAUTHORIZED_CODE, 'Unauthorized');
     }
     const userId = verified.id;
 
@@ -526,7 +636,7 @@ export function createAccountHandler(deps: AccountDeps) {
       found = await blockingSubscriptions(email, hints, deps.stripe, allowlist);
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      if (error instanceof BillingIdentityError) {
+      if (error instanceof BillingIdentityError || error instanceof AccountSupportError) {
         return contactSupport(origin);
       }
       return failedNoChange(origin, error);
@@ -546,23 +656,23 @@ export function createAccountHandler(deps: AccountDeps) {
     // A written fa_account_deleted tag counts as a change. If a later cancel,
     // purge, or deleteUser fails, the code is cancelled_not_deleted rather than
     // failed_no_change, even when no subscription cancel has succeeded yet.
-    let changed = false;
+    let billingChanged = false;
     try {
       const deletedAt = new Date().toISOString();
       for (const customerId of found.faCustomerIds) {
         await markAccountDeleted(customerId, deletedAt, deps.stripe);
-        changed = true;
+        billingChanged = true;
       }
       for (const subscription of found.blocking) {
         await cancelSubscription(subscription.id, deps.stripe);
-        changed = true;
+        billingChanged = true;
       }
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      if (changed) {
+      if (billingChanged) {
         return cancelledNotDeleted(origin);
       }
-      if (error instanceof BillingIdentityError) {
+      if (error instanceof BillingIdentityError || error instanceof AccountSupportError) {
         return contactSupport(origin);
       }
       return failedNoChange(origin, error);
@@ -574,18 +684,27 @@ export function createAccountHandler(deps: AccountDeps) {
       stripeCustomerIds: found.customerIds,
       stripeSubscriptionIds: found.subscriptionIds,
     };
+    let purgeTouched = false;
     try {
-      await deps.purgeAccount(purgeRequest);
-      changed = true;
+      const first = await deps.purgeAccount(purgeRequest);
+      if (first?.touched) {
+        purgeTouched = true;
+      }
       // A subscription.deleted webhook can insert billing rows after the first purge.
       // Purge again immediately before deleteUser. The webhook also refuses those inserts.
-      await deps.purgeAccount(purgeRequest);
+      const second = await deps.purgeAccount(purgeRequest);
+      if (second?.touched) {
+        purgeTouched = true;
+      }
       await deps.deleteAuthUser(userId);
       return jsonResponse(origin, { deleted: true }, 200);
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
-      if (changed) {
+      if (billingChanged) {
         return cancelledNotDeleted(origin);
+      }
+      if (purgeTouched || (error instanceof PurgeError && error.touched)) {
+        return partialPurge(origin);
       }
       return failedNoChange(origin, error);
     }
