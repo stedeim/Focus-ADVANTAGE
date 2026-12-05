@@ -1,13 +1,26 @@
 import { handleBillingRequest } from './handler.ts';
 import {
-  ALLOWED_ORIGINS,
+  DEV_ORIGINS,
+  PRODUCTION_ORIGINS,
   authenticate,
   billingLookupKey,
   corsHeadersFor,
+  devOriginsEnabled,
   hasSuppliedEmail,
   publicBillingStatus,
   type VerifiedIdentity,
 } from './http.ts';
+
+const CONFIRMED_AT = '2026-01-01T00:00:00.000Z';
+
+function confirmedUser(overrides: Partial<VerifiedIdentity> = {}): VerifiedIdentity {
+  return {
+    id: 'user-1',
+    email: 'person@example.com',
+    emailConfirmedAt: CONFIRMED_AT,
+    ...overrides,
+  };
+}
 
 function assert(condition: unknown, message: string): asserts condition {
   if (!condition) {
@@ -23,29 +36,44 @@ function assertEquals(actual: unknown, expected: unknown, message: string) {
   }
 }
 
-Deno.test('CORS echoes only allowlisted origins and always sets Vary', () => {
-  for (const origin of ALLOWED_ORIGINS) {
-    const headers = corsHeadersFor(origin);
+Deno.test('CORS production allowlist is the default and dev origins need the flag', () => {
+  assertEquals(devOriginsEnabled(undefined), false, 'unset');
+  assertEquals(devOriginsEnabled(null), false, 'null');
+  assertEquals(devOriginsEnabled(''), false, 'empty');
+  assertEquals(devOriginsEnabled('false'), false, 'false');
+  assertEquals(devOriginsEnabled('TRUE'), false, 'uppercase is not true');
+  assertEquals(devOriginsEnabled(' true '), true, 'trimmed true');
+
+  for (const origin of PRODUCTION_ORIGINS) {
+    const headers = corsHeadersFor(origin, false);
     assertEquals(headers.get('Access-Control-Allow-Origin'), origin, origin);
     assertEquals(headers.get('Vary'), 'Origin', `${origin} vary`);
   }
 
-  for (const origin of [null, 'https://evil.example', 'http://localhost:9999', 'null']) {
-    const headers = corsHeadersFor(origin);
-    assert(headers.get('Access-Control-Allow-Origin') === null, `disallowed ${origin} must not get ACAO`);
+  for (const origin of [...DEV_ORIGINS, 'app://localhost', 'https://evil.example', null]) {
+    const headers = corsHeadersFor(origin, false);
+    assert(headers.get('Access-Control-Allow-Origin') === null, `default blocks ${origin}`);
     assertEquals(headers.get('Vary'), 'Origin', `vary ${origin}`);
   }
 
-  const capacitor = corsHeadersFor('app://localhost');
-  assertEquals(capacitor.get('Access-Control-Allow-Origin'), 'app://localhost', 'ios.scheme App');
-  assertEquals(corsHeadersFor('https://localhost').get('Access-Control-Allow-Origin'), 'https://localhost', 'https scheme');
+  for (const origin of DEV_ORIGINS) {
+    assertEquals(corsHeadersFor(origin, true).get('Access-Control-Allow-Origin'), origin, `dev ${origin}`);
+  }
+
+  assert(corsHeadersFor('app://localhost', true).get('Access-Control-Allow-Origin') === null, 'app scheme stays off');
+  assert(corsHeadersFor('https://evil.example', true).get('Access-Control-Allow-Origin') === null, 'evil stays off');
+  assertEquals(
+    corsHeadersFor('https://focusadvantage.io', true).get('Access-Control-Allow-Origin'),
+    'https://focusadvantage.io',
+    'production still allowed when dev is on',
+  );
 });
 
 Deno.test('authenticate requires a bearer token and the verified user email', async () => {
   const calls: string[] = [];
   const verify = (token: string) => {
     calls.push(token);
-    return Promise.resolve({ id: 'user-1', email: ' Person@Example.com ' });
+    return Promise.resolve(confirmedUser({ email: ' Person@Example.com ' }));
   };
 
   assertEquals(await authenticate(null, verify), { ok: false }, 'missing header');
@@ -59,12 +87,12 @@ Deno.test('authenticate requires a bearer token and the verified user email', as
     'invalid token',
   );
   assertEquals(
-    await authenticate('Bearer good-token', async () => ({ id: 'user-1', email: null })),
+    await authenticate('Bearer good-token', async () => confirmedUser({ email: null })),
     { ok: false },
     'user without email',
   );
   assertEquals(
-    await authenticate('Bearer good-token', async () => ({ id: '', email: 'a@b.co' })),
+    await authenticate('Bearer good-token', async () => confirmedUser({ id: '', email: 'a@b.co' })),
     { ok: false },
     'user without id',
   );
@@ -80,6 +108,38 @@ Deno.test('authenticate requires a bearer token and the verified user email', as
     threw = error instanceof Error && error.message === 'auth down';
   }
   assert(threw, 'verifier failures propagate');
+});
+
+Deno.test('unconfirmed email is 401 and is not looked up', async () => {
+  for (const emailConfirmedAt of [null, '', '   ']) {
+    assertEquals(
+      await authenticate('Bearer good-token', async () => confirmedUser({ emailConfirmedAt })),
+      { ok: false },
+      `unconfirmed ${JSON.stringify(emailConfirmedAt)}`,
+    );
+  }
+
+  const loads: string[] = [];
+  const response = await handleBillingRequest(
+    new Request('https://example.test/billing-status', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer good-token', Origin: 'https://focusadvantage.io' },
+      body: '{}',
+    }),
+    {
+      verify: async () => confirmedUser({ emailConfirmedAt: null }),
+      load: () => {
+        loads.push('called');
+        return Promise.resolve(publicBillingStatus({ premium_active: true }));
+      },
+      allowDevOrigins: false,
+    },
+  );
+
+  assertEquals(response.status, 401, 'unconfirmed status');
+  assertEquals(await response.json(), { error: 'Unauthorized' }, 'generic 401 body');
+  assertEquals(loads, [], 'lookup skipped');
+  assertEquals(response.headers.get('Access-Control-Allow-Origin'), 'https://focusadvantage.io', 'production origin');
 });
 
 Deno.test('caller-supplied email is rejected and is not the lookup key', () => {
@@ -105,9 +165,10 @@ Deno.test('caller-supplied email is rejected and is not the lookup key', () => {
 Deno.test('handler rejects missing JWT, caller email, and leaked errors', async () => {
   const loads: Array<{ id: string; email: string }> = [];
   const tokens: string[] = [];
-  const user: VerifiedIdentity = { id: 'user-1', email: 'person@example.com' };
+  const user = confirmedUser();
 
   const deps = {
+    allowDevOrigins: false,
     verify: (token: string) => {
       tokens.push(token);
       return token === 'good-token' ? Promise.resolve(user) : Promise.resolve(null);
@@ -197,6 +258,24 @@ Deno.test('handler rejects missing JWT, caller email, and leaked errors', async 
   );
   assertEquals(leaked.status, 500, 'lookup failure');
   assertEquals(await leaked.json(), { error: 'Failed to fetch billing status' }, 'generic error');
+
+  const devOff = await handleBillingRequest(
+    new Request('https://example.test/billing-status', {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost:3000' },
+    }),
+    deps,
+  );
+  assert(devOff.headers.get('Access-Control-Allow-Origin') === null, 'dev origin blocked by default');
+
+  const devOn = await handleBillingRequest(
+    new Request('https://example.test/billing-status', {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost' },
+    }),
+    { ...deps, allowDevOrigins: true },
+  );
+  assertEquals(devOn.headers.get('Access-Control-Allow-Origin'), 'http://localhost', 'dev origin when enabled');
 });
 
 Deno.test('public billing payload drops email and Stripe ids', () => {

@@ -1,24 +1,40 @@
 // HTTP helpers for billing-status. No network, no secrets.
 //
-// POST only (plus OPTIONS). Identity comes from the verified JWT user.
+// POST only (plus OPTIONS). Identity comes from the verified JWT user, and
+// that user must have email_confirmed_at set.
 // billing_statuses has no user-id column (email is the primary key, migration
 // 20260909021700), so the lookup key is the verified user's email.
 //
-// WebView origins from capacitor.config.ts:
-// - server.androidScheme / server.iosScheme "https" → https://localhost
-// - ios.scheme "App" (Capacitor lowercases the scheme) → app://localhost
-// capacitor://localhost and http://localhost are the Capacitor defaults.
-// http://localhost:3000 is the Vite dev server (package.json "dev").
+// Production origins:
+// - https://focusadvantage.io and https://www.focusadvantage.io
+// - capacitor://localhost — iOS. server.iosScheme is "https", but WKWebView
+//   already handles https, so Capacitor resets the iOS scheme to "capacitor".
+// - https://localhost — Android (server.androidScheme "https").
+// ios.scheme "App" is the Xcode build scheme, not a URL origin, so
+// app://localhost is not allowlisted.
+//
+// http://localhost and http://localhost:3000 are added only when
+// ALLOW_DEV_ORIGINS=true. That variable defaults off and is not set in this repo.
 
-export const ALLOWED_ORIGINS = new Set([
+export const PRODUCTION_ORIGINS = [
   'https://focusadvantage.io',
   'https://www.focusadvantage.io',
   'capacitor://localhost',
   'https://localhost',
+] as const;
+
+export const DEV_ORIGINS = [
   'http://localhost',
   'http://localhost:3000',
-  'app://localhost',
-]);
+] as const;
+
+export function devOriginsEnabled(flag: string | null | undefined): boolean {
+  return flag?.trim() === 'true';
+}
+
+export function allowsDevOrigins(): boolean {
+  return devOriginsEnabled(Deno.env.get('ALLOW_DEV_ORIGINS'));
+}
 
 export const ALLOW_HEADERS = 'authorization, x-client-info, apikey, content-type';
 export const ALLOW_METHODS = 'POST, OPTIONS';
@@ -26,6 +42,7 @@ export const ALLOW_METHODS = 'POST, OPTIONS';
 export type VerifiedIdentity = {
   id: string;
   email: string | null;
+  emailConfirmedAt: string | null;
 };
 
 export type AuthSuccess = {
@@ -43,12 +60,16 @@ export type PublicBillingStatus = {
   current_period_end: string | null;
 };
 
-export function corsHeadersFor(origin: string | null): Headers {
+export function corsHeadersFor(origin: string | null, allowDevOrigins?: boolean): Headers {
+  const allowDev = allowDevOrigins ?? allowsDevOrigins();
   const headers = new Headers();
   headers.set('Vary', 'Origin');
   headers.set('Access-Control-Allow-Headers', ALLOW_HEADERS);
   headers.set('Access-Control-Allow-Methods', ALLOW_METHODS);
-  if (origin && ALLOWED_ORIGINS.has(origin)) {
+  const allowed = allowDev
+    ? new Set<string>([...PRODUCTION_ORIGINS, ...DEV_ORIGINS])
+    : new Set<string>(PRODUCTION_ORIGINS);
+  if (origin && allowed.has(origin)) {
     headers.set('Access-Control-Allow-Origin', origin);
   }
   return headers;
@@ -117,7 +138,7 @@ export async function authenticate(
   }
 
   const email = normalizeEmail(user.email);
-  if (!email) {
+  if (!email || !user.emailConfirmedAt?.trim()) {
     return { ok: false };
   }
 

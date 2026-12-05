@@ -3,9 +3,11 @@ import { handleBillingRequest } from './handler.ts';
 import { billingLookupKey, corsHeadersFor, publicBillingStatus } from './http.ts';
 
 // POST + OPTIONS only. verify_jwt is true in supabase/config.toml. This handler
-// still calls auth.getUser(token). A missing or invalid bearer is 401.
+// still calls auth.getUser(token). A missing or invalid bearer, or a user
+// without email_confirmed_at, is 401 with { error: "Unauthorized" }.
 // A caller-supplied email query or body field is 400 and is never looked up.
 // billing_statuses has no user-id column, so the key is the verified email.
+// Never deploy this function with --no-verify-jwt.
 
 const requiredEnv = (name: string) => {
   const value = Deno.env.get(name)?.trim();
@@ -49,7 +51,11 @@ Deno.serve(async (request) => {
         if (error || !data.user) {
           return null;
         }
-        return { id: data.user.id, email: data.user.email ?? null };
+        return {
+          id: data.user.id,
+          email: data.user.email ?? null,
+          emailConfirmedAt: data.user.email_confirmed_at ?? null,
+        };
       },
       load: (user) => loadBillingStatus(supabase, user),
     });
