@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { test } from 'node:test';
 import { STORAGE_KEYS, readBoolean, writeBoolean } from '../src/lib/localStore';
-import { applyFetchedBillingStatus, applyHydratedPremium, fetchBillingStatus } from '../src/services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, type AppliedBillingStatus } from '../src/services/billing';
 
 type InvokeArgs = {
   name: string;
@@ -382,4 +383,114 @@ test('profile hydration does not restore Premium after billing-status false', ()
   assert.equal(isPremium, false);
   assert.equal(readBoolean(STORAGE_KEYS.premium), false);
   assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
+});
+
+test('profile hydration for a different user is not blocked by the previous user\'s false', () => {
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, false);
+
+  let isPremium = false;
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+
+  const previousUser = applyFetchedBillingStatus(false, apply, { userId: 'user-a' });
+  assert.equal(isPremium, false);
+
+  applyHydratedPremium(true, previousUser, apply, 'user-b');
+  assert.equal(isPremium, true);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+});
+
+test('a null billing status does not change Premium state', async () => {
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+
+  let isPremium = true;
+  const lastServerBilling: { current: AppliedBillingStatus | null } = {
+    current: {
+      premium: true,
+      appliedAt: 1,
+      userId: 'user-1',
+    },
+  };
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+  const before = lastServerBilling.current;
+
+  const missingSession = await fetchBillingStatus(null);
+  assert.equal(missingSession, null);
+
+  const networkClient = fakeClient({
+    session: { access_token: 'token' },
+    invokeResults: [new Error('network down')],
+  });
+  assert.equal(await fetchBillingStatus(networkClient), null);
+
+  const serverErrorClient = fakeClient({
+    session: { access_token: 'token' },
+    invokeResults: [httpError(503)],
+  });
+  assert.equal(await fetchBillingStatus(serverErrorClient), null);
+
+  for (const status of [missingSession, null]) {
+    const recorded = applyFetchedBillingStatus(status, apply);
+    assert.equal(recorded, null);
+  }
+
+  assert.equal(isPremium, true);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'true');
+  assert.equal(lastServerBilling.current, before);
+});
+
+test('a null last billing status still allows profile hydration to apply Premium', () => {
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, false);
+
+  let isPremium = false;
+  const apply = (premium: boolean) => {
+    isPremium = premium;
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  };
+
+  applyHydratedPremium(true, null, apply, 'user-1');
+  assert.equal(isPremium, true);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+});
+
+test('sign-out clears focus_premium, isPremium and lastServerBilling', () => {
+  const appSource = fs.readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8');
+  assert.match(appSource, /const handleSignOut[\s\S]*?dropCachedPremium\(\)/);
+  assert.match(appSource, /if \(!cloudUser\)[\s\S]*?dropCachedPremium\(\)/);
+  assert.match(appSource, /const handleGuestLogin[\s\S]*?dropCachedPremium\(\)/);
+
+  const paths = ['explicit sign-out', 'SIGNED_OUT', 'switch to guest'];
+
+  for (const path of paths) {
+    installLocalStorage();
+    writeBoolean(STORAGE_KEYS.premium, true);
+
+    let isPremium = true;
+    const lastServerBilling: { current: AppliedBillingStatus | null } = {
+      current: {
+        premium: true,
+        appliedAt: 1,
+        userId: 'user-1',
+      },
+    };
+
+    clearCachedPremium((premium) => {
+      isPremium = premium;
+      writeBoolean(STORAGE_KEYS.premium, premium);
+    }, lastServerBilling);
+
+    assert.equal(isPremium, false, path);
+    assert.equal(readBoolean(STORAGE_KEYS.premium), false, path);
+    assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false', path);
+    assert.equal(lastServerBilling.current, null, path);
+  }
 });

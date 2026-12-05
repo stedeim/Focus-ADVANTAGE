@@ -12,7 +12,7 @@ import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { applyFetchedBillingStatus, applyHydratedPremium, fetchBillingStatus, type AppliedBillingStatus } from './services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, type AppliedBillingStatus } from './services/billing';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import { displayNameFromUser } from './lib/supabaseClient';
 import {
@@ -68,6 +68,13 @@ function AppMain() {
   const hydrateRequest = useRef(0);
   const lastServerBilling = useRef<AppliedBillingStatus | null>(null);
 
+  const dropCachedPremium = () => {
+    clearCachedPremium((premium) => {
+      setIsPremium(premium);
+      writeBoolean(STORAGE_KEYS.premium, premium);
+    }, lastServerBilling);
+  };
+
   const cloudPending = Boolean(cloudUser && hydratedUserId !== cloudUser.id);
 
   useEffect(() => {
@@ -91,8 +98,11 @@ function AppMain() {
     }
 
     if (!cloudUser) {
+      // SIGNED_OUT and any other loss of session: drop cached Premium and
+      // cancel an in-flight hydrate so it cannot restore the last user.
+      hydrateRequest.current += 1;
       setHydratedUserId(null);
-      lastServerBilling.current = null;
+      dropCachedPremium();
       const guest = readBoolean(STORAGE_KEYS.guest);
       setIsGuest(guest);
       setAuthenticated(guest);
@@ -101,6 +111,10 @@ function AppMain() {
 
     if (hydratedUserId === cloudUser.id) {
       return;
+    }
+
+    if (hydratedUserId && hydratedUserId !== cloudUser.id) {
+      dropCachedPremium();
     }
 
     const requestId = ++hydrateRequest.current;
@@ -242,6 +256,7 @@ function AppMain() {
   };
 
   const handleGuestLogin = () => {
+    dropCachedPremium();
     setAuthenticated(true);
     setIsGuest(true);
     setUserEmail(GUEST_USER.email);
@@ -253,7 +268,7 @@ function AppMain() {
 
   const handleSignOut = async () => {
     hydrateRequest.current += 1;
-    lastServerBilling.current = null;
+    dropCachedPremium();
     await signOut();
     setHydratedUserId(null);
     setAuthenticated(false);

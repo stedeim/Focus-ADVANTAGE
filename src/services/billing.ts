@@ -128,6 +128,21 @@ export function applyHydratedPremium(
 }
 
 /**
+ * Drop cached Premium on sign-out, a SIGNED_OUT session, or a switch to
+ * guest, so the next user on the device starts from not-Premium until
+ * their own billing-status 200 arrives.
+ */
+export function clearCachedPremium(
+  apply: (premium: boolean) => void,
+  lastServerBilling?: { current: AppliedBillingStatus | null },
+): void {
+  apply(false);
+  if (lastServerBilling) {
+    lastServerBilling.current = null;
+  }
+}
+
+/**
  * POST billing-status with the signed-in session access token only.
  * No email is sent. The server contract is
  * `{ premium_active, current_period_end }`.
