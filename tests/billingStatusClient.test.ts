@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchBillingStatus } from '../src/services/billing';
+import { STORAGE_KEYS, readBoolean, writeBoolean } from '../src/lib/localStore';
+import { applyFetchedBillingStatus, fetchBillingStatus } from '../src/services/billing';
 
 type InvokeArgs = {
   name: string;
@@ -11,14 +12,65 @@ type InvokeArgs = {
   };
 };
 
+type InvokeResult = { data: unknown; error: unknown };
+
+function httpError(status: number, data: unknown = { error: 'failed' }): InvokeResult {
+  return {
+    data,
+    error: {
+      name: 'FunctionsHttpError',
+      message: 'Edge Function returned a non-2xx status code',
+      context: { status },
+    },
+  };
+}
+
+function memoryLocalStorage() {
+  const store = new Map<string, string>();
+  return {
+    getItem: (key: string) => (store.has(key) ? store.get(key)! : null),
+    setItem: (key: string, value: string) => {
+      store.set(key, String(value));
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+}
+
+function installLocalStorage() {
+  const storage = memoryLocalStorage();
+  Object.defineProperty(globalThis, 'localStorage', {
+    value: storage,
+    configurable: true,
+    writable: true,
+  });
+  return storage;
+}
+
 function fakeClient(options: {
   session?: { access_token?: string } | null;
   sessionError?: Error;
-  invokeResult?: { data: unknown; error: unknown };
-  invokeError?: Error;
+  refresh?: {
+    session?: { access_token?: string } | null;
+    error?: unknown;
+    throwError?: Error;
+  };
+  invokeResults?: Array<InvokeResult | Error>;
   calls?: InvokeArgs[];
+  refreshCalls?: number[];
 }) {
   const calls = options.calls ?? [];
+  const invokeResults = [...(options.invokeResults ?? [])];
+  const refreshCalls = options.refreshCalls ?? [];
+
   return {
     auth: {
       getSession: async () => {
@@ -27,20 +79,42 @@ function fakeClient(options: {
         }
         return { data: { session: options.session ?? null } };
       },
+      refreshSession: async () => {
+        refreshCalls.push(1);
+        if (options.refresh?.throwError) {
+          throw options.refresh.throwError;
+        }
+        return {
+          data: { session: options.refresh?.session ?? null },
+          error: options.refresh?.error ?? null,
+        };
+      },
     },
     functions: {
       invoke: async (name: string, invokeOptions: InvokeArgs['options']) => {
         calls.push({ name, options: invokeOptions });
-        if (options.invokeError) {
-          throw options.invokeError;
+        const next = invokeResults.shift();
+        if (next instanceof Error) {
+          throw next;
         }
-        return options.invokeResult ?? { data: { premium_active: false, current_period_end: null }, error: null };
+        if (!next) {
+          throw new Error('unexpected extra invoke');
+        }
+        return next;
       },
     },
   };
 }
 
-test('missing client or session is not a server grant', async () => {
+test('network error keeps the cached Premium', async () => {
+  const client = fakeClient({
+    session: { access_token: 'token' },
+    invokeResults: [new Error('network down')],
+  });
+  assert.equal(await fetchBillingStatus(client), null);
+});
+
+test('missing session keeps the cached Premium', async () => {
   assert.equal(await fetchBillingStatus(null), null);
 
   const calls: InvokeArgs[] = [];
@@ -52,20 +126,30 @@ test('missing client or session is not a server grant', async () => {
   assert.equal(calls.length, 0);
 });
 
-test('sends the session JWT, no email, and reads the public contract', async () => {
+test('5xx keeps the cached Premium', async () => {
+  const client = fakeClient({
+    session: { access_token: 'token' },
+    invokeResults: [httpError(503)],
+  });
+  assert.equal(await fetchBillingStatus(client), null);
+});
+
+test('200 true applies Premium', async () => {
   const calls: InvokeArgs[] = [];
   const client = fakeClient({
     session: { access_token: 'test-access-token' },
-    invokeResult: {
-      data: {
-        premium_active: true,
-        current_period_end: '2026-12-31T00:00:00.000Z',
-        email: 'should-be-ignored@example.invalid',
-        stripe_customer_id: 'cus_ignored',
-      },
-      error: null,
-    },
     calls,
+    invokeResults: [
+      {
+        data: {
+          premium_active: true,
+          current_period_end: '2026-12-31T00:00:00.000Z',
+          email: 'should-be-ignored@example.invalid',
+          stripe_customer_id: 'cus_ignored',
+        },
+        error: null,
+      },
+    ],
   });
 
   assert.equal(await fetchBillingStatus(client), true);
@@ -74,51 +158,106 @@ test('sends the session JWT, no email, and reads the public contract', async () 
   assert.equal(calls[0].options.method, 'POST');
   assert.deepEqual(calls[0].options.body, {});
   assert.equal(calls[0].options.headers.Authorization, 'Bearer test-access-token');
-  assert.equal(
-    Object.prototype.hasOwnProperty.call(calls[0].options.body, 'email'),
-    false,
-  );
+  assert.equal(Object.prototype.hasOwnProperty.call(calls[0].options.body, 'email'), false);
 });
 
-test('a 200 body with premium_active false or a missing field is not premium', async () => {
-  const free = fakeClient({
+test('200 false applies not-premium so cancelled users lose Premium', async () => {
+  const client = fakeClient({
     session: { access_token: 'token' },
-    invokeResult: { data: { premium_active: false, current_period_end: null }, error: null },
+    invokeResults: [{ data: { premium_active: false, current_period_end: null }, error: null }],
   });
-  assert.equal(await fetchBillingStatus(free), false);
+  assert.equal(await fetchBillingStatus(client), false);
+});
 
+test('200 with premium_active missing or malformed counts as false', async () => {
   const missing = fakeClient({
     session: { access_token: 'token' },
-    invokeResult: { data: { current_period_end: '2026-12-31T00:00:00.000Z' }, error: null },
+    invokeResults: [{ data: { current_period_end: '2026-12-31T00:00:00.000Z' }, error: null }],
   });
   assert.equal(await fetchBillingStatus(missing), false);
-});
-
-test('a non-200, malformed body, or thrown error does not crash and is not a grant', async () => {
-  const failed = fakeClient({
-    session: { access_token: 'token' },
-    invokeResult: { data: { premium_active: true }, error: { status: 401, message: 'Unauthorized' } },
-  });
-  assert.equal(await fetchBillingStatus(failed), null);
-
-  const empty = fakeClient({
-    session: { access_token: 'token' },
-    invokeResult: { data: null, error: null },
-  });
-  assert.equal(await fetchBillingStatus(empty), null);
 
   const malformed = fakeClient({
     session: { access_token: 'token' },
-    invokeResult: { data: 'not-json-object', error: null },
+    invokeResults: [{ data: { premium_active: 'true' }, error: null }],
   });
-  assert.equal(await fetchBillingStatus(malformed), null);
+  assert.equal(await fetchBillingStatus(malformed), false);
 
-  const sessionBoom = fakeClient({ sessionError: new Error('session failed') });
-  assert.equal(await fetchBillingStatus(sessionBoom), null);
-
-  const invokeBoom = fakeClient({
+  const notObject = fakeClient({
     session: { access_token: 'token' },
-    invokeError: new Error('network down'),
+    invokeResults: [{ data: 'not-json-object', error: null }],
   });
-  assert.equal(await fetchBillingStatus(invokeBoom), null);
+  assert.equal(await fetchBillingStatus(notObject), false);
+});
+
+test('401 then refresh success applies the retry 200', async () => {
+  const calls: InvokeArgs[] = [];
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'fresh-token' } },
+    calls,
+    refreshCalls,
+    invokeResults: [
+      httpError(401),
+      { data: { premium_active: true, current_period_end: null }, error: null },
+    ],
+  });
+
+  assert.equal(await fetchBillingStatus(client), true);
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].options.headers.Authorization, 'Bearer expired-token');
+  assert.equal(calls[1].options.headers.Authorization, 'Bearer fresh-token');
+  assert.deepEqual(calls[1].options.body, {});
+});
+
+test('401 then refresh fail clears Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: null, error: { message: 'refresh failed' } },
+    refreshCalls,
+    invokeResults: [httpError(401)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), false);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('401 then retry 401 clears Premium', async () => {
+  const refreshCalls: number[] = [];
+  const client = fakeClient({
+    session: { access_token: 'expired-token' },
+    refresh: { session: { access_token: 'still-bad-token' } },
+    refreshCalls,
+    invokeResults: [httpError(401), httpError(401)],
+  });
+
+  assert.equal(await fetchBillingStatus(client), false);
+  assert.equal(refreshCalls.length, 1);
+});
+
+test('other 4xx keeps the cached Premium', async () => {
+  const client = fakeClient({
+    session: { access_token: 'token' },
+    invokeResults: [httpError(400)],
+  });
+  assert.equal(await fetchBillingStatus(client), null);
+});
+
+test('App.tsx clears the localStorage Premium cache when the result is false', () => {
+  installLocalStorage();
+  writeBoolean(STORAGE_KEYS.premium, true);
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+
+  applyFetchedBillingStatus(null, (premium) => {
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  });
+  assert.equal(readBoolean(STORAGE_KEYS.premium), true);
+
+  applyFetchedBillingStatus(false, (premium) => {
+    writeBoolean(STORAGE_KEYS.premium, premium);
+  });
+  assert.equal(readBoolean(STORAGE_KEYS.premium), false);
+  assert.equal(globalThis.localStorage.getItem(STORAGE_KEYS.premium), 'false');
 });

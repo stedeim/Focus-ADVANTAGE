@@ -12,7 +12,7 @@ import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { fetchBillingStatus } from './services/billing';
+import { applyFetchedBillingStatus, fetchBillingStatus } from './services/billing';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import { displayNameFromUser } from './lib/supabaseClient';
 import {
@@ -199,16 +199,15 @@ function AppMain() {
 
     const syncBillingStatus = async () => {
       const serverPremium = await fetchBillingStatus();
-      if (cancelled || serverPremium === null) {
+      if (cancelled) {
         return;
       }
 
-      setIsPremium(serverPremium);
-      writeBoolean(STORAGE_KEYS.premium, serverPremium);
-
-      if (cloudUser) {
-        void saveProfile(cloudUser.id, { premium_active: serverPremium });
-      }
+      applyFetchedBillingStatus(serverPremium, (premium) => {
+        setIsPremium(premium);
+        writeBoolean(STORAGE_KEYS.premium, premium);
+        void saveProfile(cloudUser.id, { premium_active: premium });
+      });
     };
 
     void syncBillingStatus();

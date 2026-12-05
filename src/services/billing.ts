@@ -3,9 +3,12 @@ export type BillingStatusResponse = {
   current_period_end?: string | null;
 };
 
+type BillingSession = { access_token?: string } | null;
+
 type BillingSessionClient = {
   auth: {
-    getSession: () => Promise<{ data: { session: { access_token?: string } | null } }>;
+    getSession: () => Promise<{ data: { session: BillingSession } }>;
+    refreshSession: () => Promise<{ data: { session: BillingSession }; error: unknown }>;
   };
   functions: {
     invoke: (
@@ -19,16 +22,73 @@ type BillingSessionClient = {
   };
 };
 
+function httpStatusFromInvokeError(error: unknown): number | null {
+  if (!error || typeof error !== 'object') {
+    return null;
+  }
+
+  const record = error as { status?: unknown; context?: unknown };
+  if (typeof record.status === 'number' && Number.isFinite(record.status)) {
+    return record.status;
+  }
+
+  const context = record.context;
+  if (context && typeof context === 'object') {
+    const status = (context as { status?: unknown }).status;
+    if (typeof status === 'number' && Number.isFinite(status)) {
+      return status;
+    }
+  }
+
+  return null;
+}
+
+function premiumFromBody(data: unknown): boolean {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return false;
+  }
+
+  return (data as { premium_active?: unknown }).premium_active === true;
+}
+
+function invokeBillingStatus(client: BillingSessionClient, accessToken: string) {
+  return client.functions.invoke('billing-status', {
+    method: 'POST',
+    body: {},
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+    },
+  });
+}
+
+/**
+ * Apply a billing-status result to app state and the localStorage Premium
+ * cache. Null keeps the cache (network, missing session, 5xx, other 4xx).
+ * false must be written through so cancelled users lose Premium.
+ */
+export function applyFetchedBillingStatus(
+  serverPremium: boolean | null,
+  apply: (premium: boolean) => void,
+): void {
+  if (serverPremium === null) {
+    return;
+  }
+
+  apply(serverPremium);
+}
+
 /**
  * POST billing-status with the signed-in session access token only.
  * No email is sent. The server contract is
  * `{ premium_active, current_period_end }`.
  *
- * Returns true/false only from a 200 body. Null means "not a server grant":
- * no client, no session, a non-200 response, a malformed body, or any thrown
- * error. Callers keep the localStorage premium cache on null, which defaults
- * to free when that flag was never set. A 200 body missing premium_active is
- * treated as not premium (false). This does not throw.
+ * Returns:
+ * - true/false from any 200 (missing or malformed premium_active is false)
+ * - false after a 401 if token refresh or the single retry fails
+ * - null (keep the localStorage Premium cache) for a missing session,
+ *   a network error, a 5xx, or any other 4xx
+ *
+ * This does not throw.
  */
 export async function fetchBillingStatus(
   client?: BillingSessionClient | null,
@@ -49,20 +109,57 @@ export async function fetchBillingStatus(
       return null;
     }
 
-    const { data, error } = await resolvedClient.functions.invoke('billing-status', {
-      method: 'POST',
-      body: {},
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-      },
-    });
-
-    if (error || !data || typeof data !== 'object') {
-      return null;
-    }
-
-    return Boolean((data as Partial<BillingStatusResponse>).premium_active);
+    const first = await invokeBillingStatus(resolvedClient, accessToken);
+    return await resolveBillingResponse(resolvedClient, first);
   } catch {
     return null;
+  }
+}
+
+async function resolveBillingResponse(
+  client: BillingSessionClient,
+  result: { data: unknown; error: unknown },
+): Promise<boolean | null> {
+  if (!result.error) {
+    return premiumFromBody(result.data);
+  }
+
+  const status = httpStatusFromInvokeError(result.error);
+  if (status === null) {
+    return null;
+  }
+
+  if (status >= 200 && status < 300) {
+    return premiumFromBody(result.data);
+  }
+
+  if (status === 401) {
+    return retryAfterUnauthorized(client);
+  }
+
+  return null;
+}
+
+async function retryAfterUnauthorized(client: BillingSessionClient): Promise<boolean> {
+  try {
+    const { data, error } = await client.auth.refreshSession();
+    const accessToken = data.session?.access_token;
+    if (error || !accessToken) {
+      return false;
+    }
+
+    const retry = await invokeBillingStatus(client, accessToken);
+    if (!retry.error) {
+      return premiumFromBody(retry.data);
+    }
+
+    const retryStatus = httpStatusFromInvokeError(retry.error);
+    if (retryStatus !== null && retryStatus >= 200 && retryStatus < 300) {
+      return premiumFromBody(retry.data);
+    }
+
+    return false;
+  } catch {
+    return false;
   }
 }
