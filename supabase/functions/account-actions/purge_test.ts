@@ -107,6 +107,15 @@ Deno.test('a billing delete failure aborts and is not treated as success', async
   );
 });
 
+Deno.test('newsletter_signups without an email column is skipped', async () => {
+  const { db, calls } = fake({
+    'delete:newsletter_signups.email': { code: '42703', message: 'column "email" of relation "newsletter_signups" does not exist' },
+  });
+  await purgeUserData(db, input);
+  assert(calls.some((call) => call.table === 'billing_statuses' && call.op === 'delete'), 'billing still purged');
+  assert(calls.some((call) => call.table === 'customers' && call.op === 'delete'), 'customers still purged');
+});
+
 Deno.test('subscriptions without an email column still purge through the customer', async () => {
   const { db, calls } = fake({
     'delete:subscriptions.email': { code: '42703', message: 'column "email" of relation "subscriptions" does not exist' },

@@ -7,19 +7,26 @@
 // Checkout, the billing portal, export, Systeme, and Apple IAP are not part of
 // this function. Identity is only the verified bearer user.
 
-import { defaultPreferences, validatePreferences, verifyCustomerEmail } from '../_shared/accountPolicy.ts';
+import {
+  defaultPreferences,
+  isOngoingSubscription,
+  recentlyAuthenticated,
+  validatePreferences,
+  verifyCustomerEmail,
+} from '../_shared/accountPolicy.ts';
 import {
   bearerToken,
+  CANCELLED_NOT_DELETED_CODE,
+  CONTACT_SUPPORT_CODE,
   corsHeadersFor,
   GENERIC_ERROR,
   hasCallerIdentity,
   jsonResponse,
   normalizeEmail,
+  NOT_CONFIGURED_CODE,
+  REAUTH_REQUIRED_CODE,
   SUBSCRIPTION_CONFIRMATION_CODE,
 } from './http.ts';
-
-/** Statuses that still bill. Canceled and unfinished checkouts do not. */
-export const BLOCKING_SUBSCRIPTION_STATUSES = new Set(['active', 'trialing', 'past_due']);
 
 const MAX_BODY_CHARS = 16_384;
 const MAX_STRIPE_PAGES = 10;
@@ -46,6 +53,17 @@ export type VerifiedUser = {
   id: string;
   email: string;
   emailConfirmed: boolean;
+  claims: Record<string, unknown>;
+};
+
+export type ProductAllowlist = {
+  prices: ReadonlySet<string>;
+  products: ReadonlySet<string>;
+};
+
+export type SubscriptionItem = {
+  priceId: string | null;
+  productId: string | null;
 };
 
 export type BillingHints = {
@@ -66,6 +84,10 @@ export type PurgeRequest = {
 };
 
 export type AccountDeps = {
+  /** Server kill switch. Must be exactly enabled for any auth or Stripe work. */
+  enabled: () => boolean;
+  /** Focus Advantage price and product ids. Both empty fails closed. */
+  allowlist: () => ProductAllowlist;
   verifyUser: (token: string) => Promise<VerifiedUser | null>;
   lookupBilling: (email: string, userId: string) => Promise<BillingHints>;
   stripe: (path: string, call?: StripeCall) => Promise<unknown>;
@@ -76,7 +98,18 @@ export type AccountDeps = {
 };
 
 type StripeCustomer = { id: string; email?: string; deleted?: boolean };
-type StripeSubscription = { id: string; status: string; customer: string };
+type StripeSubscription = { id: string; status: string; customer: string; items: SubscriptionItem[] };
+
+function allowlistConfigured(allowlist: ProductAllowlist): boolean {
+  return allowlist.prices.size > 0 || allowlist.products.size > 0;
+}
+
+export function isFocusAdvantageItem(item: SubscriptionItem, allowlist: ProductAllowlist): boolean {
+  if (item.priceId && allowlist.prices.has(item.priceId)) {
+    return true;
+  }
+  return Boolean(item.productId && allowlist.products.has(item.productId));
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -192,6 +225,27 @@ async function customerFromHint(
   found.set(customer.id, customer);
 }
 
+function subscriptionItem(row: unknown): SubscriptionItem {
+  const record = asRecord(row);
+  const price = record?.price;
+  if (typeof price === 'string') {
+    return { priceId: price, productId: null };
+  }
+  const priceRecord = asRecord(price);
+  const product = priceRecord?.product ?? record?.product;
+  const productRecord = asRecord(product);
+  return {
+    priceId: typeof priceRecord?.id === 'string' ? priceRecord.id : null,
+    productId: typeof product === 'string' ? product : typeof productRecord?.id === 'string' ? productRecord.id : null,
+  };
+}
+
+function subscriptionItems(record: Record<string, unknown> | null): SubscriptionItem[] {
+  const items = asRecord(record?.items);
+  const data = Array.isArray(items?.data) ? items.data : [];
+  return data.map(subscriptionItem);
+}
+
 function subscriptionFrom(row: unknown): StripeSubscription {
   const record = asRecord(row);
   const id = typeof record?.id === 'string' ? record.id : '';
@@ -200,7 +254,7 @@ function subscriptionFrom(row: unknown): StripeSubscription {
   if (!SUBSCRIPTION_ID.test(id) || !customer || typeof status !== 'string') {
     throw new StripeCallError(502);
   }
-  return { id, status, customer };
+  return { id, status, customer, items: subscriptionItems(record) };
 }
 
 async function listSubscriptions(customerId: string, stripe: AccountDeps['stripe']): Promise<StripeSubscription[]> {
@@ -246,6 +300,7 @@ async function blockingSubscriptions(
   email: string,
   hints: BillingHints,
   stripe: AccountDeps['stripe'],
+  allowlist: ProductAllowlist,
 ): Promise<{ blocking: StripeSubscription[]; customerIds: string[]; subscriptionIds: string[] }> {
   const customers = await searchCustomers(email, stripe);
   for (const id of hints.customerIds) {
@@ -280,7 +335,10 @@ async function blockingSubscriptions(
     seen.set(subscription.id, subscription);
   }
 
-  const blocking = [...seen.values()].filter((subscription) => BLOCKING_SUBSCRIPTION_STATUSES.has(subscription.status));
+  const blocking = [...seen.values()].filter((subscription) =>
+    isOngoingSubscription(subscription.status) &&
+    subscription.items.some((item) => isFocusAdvantageItem(item, allowlist))
+  );
   return {
     blocking,
     customerIds: [...customers.keys()],
@@ -295,6 +353,9 @@ async function cancelSubscription(id: string, stripe: AccountDeps['stripe']) {
   });
   if (result.missing) {
     return;
+  }
+  if (result.body.status !== 'canceled') {
+    throw new StripeCallError(502);
   }
 }
 
@@ -321,9 +382,35 @@ function preferenceError(error: unknown): string | null {
   return null;
 }
 
+function cancelledNotDeleted(origin: string | null): Response {
+  return jsonResponse(
+    origin,
+    {
+      error: 'Your subscription was cancelled, but the account was not deleted.',
+      code: CANCELLED_NOT_DELETED_CODE,
+    },
+    500,
+  );
+}
+
+function contactSupport(origin: string | null): Response {
+  return jsonResponse(
+    origin,
+    {
+      error: 'Billing identity could not be verified.',
+      code: CONTACT_SUPPORT_CODE,
+    },
+    403,
+  );
+}
+
 export function createAccountHandler(deps: AccountDeps) {
   return async function handleAccountRequest(request: Request): Promise<Response> {
     const origin = request.headers.get('Origin');
+
+    if (!deps.enabled()) {
+      return jsonResponse(origin, { error: 'Not found' }, 404);
+    }
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: corsHeadersFor(origin) });
@@ -384,13 +471,29 @@ export function createAccountHandler(deps: AccountDeps) {
       return jsonResponse(origin, { error: 'Bad request' }, 400);
     }
 
+    if (!recentlyAuthenticated(verified.claims ?? {})) {
+      return jsonResponse(
+        origin,
+        { error: 'Sign in again to delete your account.', code: REAUTH_REQUIRED_CODE },
+        401,
+      );
+    }
+
+    const allowlist = deps.allowlist();
+    if (!allowlistConfigured(allowlist)) {
+      return jsonResponse(origin, { error: GENERIC_ERROR, code: NOT_CONFIGURED_CODE }, 503);
+    }
+
     const confirmCancel = body?.confirm_cancel_subscription === true;
     let found: Awaited<ReturnType<typeof blockingSubscriptions>>;
     try {
       const hints = await deps.lookupBilling(email, userId);
-      found = await blockingSubscriptions(email, hints, deps.stripe);
+      found = await blockingSubscriptions(email, hints, deps.stripe, allowlist);
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
+      if (error instanceof BillingIdentityError) {
+        return contactSupport(origin);
+      }
       return jsonResponse(origin, { error: GENERIC_ERROR }, 502);
     }
 
@@ -405,26 +508,41 @@ export function createAccountHandler(deps: AccountDeps) {
       );
     }
 
+    let cancelled = 0;
     try {
       for (const subscription of found.blocking) {
         await cancelSubscription(subscription.id, deps.stripe);
+        cancelled += 1;
       }
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
+      if (cancelled > 0) {
+        return cancelledNotDeleted(origin);
+      }
+      if (error instanceof BillingIdentityError) {
+        return contactSupport(origin);
+      }
       return jsonResponse(origin, { error: GENERIC_ERROR }, 502);
     }
 
+    const purgeRequest = {
+      userId,
+      email,
+      stripeCustomerIds: found.customerIds,
+      stripeSubscriptionIds: found.subscriptionIds,
+    };
     try {
-      await deps.purgeAccount({
-        userId,
-        email,
-        stripeCustomerIds: found.customerIds,
-        stripeSubscriptionIds: found.subscriptionIds,
-      });
+      await deps.purgeAccount(purgeRequest);
+      // A subscription.deleted webhook can insert billing rows after the first purge.
+      // Purge again immediately before deleteUser. The webhook also refuses those inserts.
+      await deps.purgeAccount(purgeRequest);
       await deps.deleteAuthUser(userId);
       return jsonResponse(origin, { deleted: true }, 200);
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
+      if (cancelled > 0) {
+        return cancelledNotDeleted(origin);
+      }
       return jsonResponse(origin, { error: GENERIC_ERROR }, 500);
     }
   };

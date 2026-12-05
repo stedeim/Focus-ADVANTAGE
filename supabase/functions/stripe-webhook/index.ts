@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { billingWritePlan, isUpdateOnlySubscriptionEvent } from './retention.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -232,6 +233,14 @@ async function resolveEmail(
   return emailFromStripeCustomer(customerId);
 }
 
+async function profileExists(supabase: SupabaseClient, email: string): Promise<boolean> {
+  const { data, error } = await supabase.from('profiles').select('id').eq('email', email).limit(1);
+  if (error) {
+    throw new Error('profile lookup failed');
+  }
+  return Array.isArray(data) && data.length > 0;
+}
+
 async function upsertCustomer(supabase: SupabaseClient, email: string, fullName: string | null) {
   const { data, error } = await supabase
     .from('customers')
@@ -295,6 +304,7 @@ async function upsertBilling(
     periodEnd: string | null;
     fullName: string | null;
     subscriptionStatus: string | null;
+    eventType: string;
   },
 ) {
   const now = new Date().toISOString();
@@ -311,6 +321,67 @@ async function upsertBilling(
   }
   if (input.periodEnd) {
     billingPayload.current_period_end = input.periodEnd;
+  }
+
+  if (isUpdateOnlySubscriptionEvent(input.eventType)) {
+    const hasAuth = await profileExists(supabase, input.email);
+    const billingRow = await supabase.from('billing_statuses').select('email').eq('email', input.email).maybeSingle();
+    if (billingRow.error) {
+      throw new Error('billing lookup failed');
+    }
+    if (billingWritePlan(input.eventType, hasAuth, Boolean(billingRow.data)) === 'update') {
+      const { error } = await supabase.from('billing_statuses').update(billingPayload).eq('email', input.email);
+      if (error) {
+        throw new Error('billing update failed');
+      }
+      const { error: profileError } = await supabase
+        .from('profiles')
+        .update({ premium_active: input.premiumActive, updated_at: now })
+        .eq('email', input.email);
+      if (profileError) {
+        console.error('Failed to sync profiles.premium_active', profileError.message);
+      }
+    }
+
+    const customerRow = await supabase.from('customers').select('id').eq('email', input.email).maybeSingle();
+    if (customerRow.error) {
+      console.error('Failed to read customer', customerRow.error.message);
+    } else if (billingWritePlan(input.eventType, hasAuth, Boolean(customerRow.data)) === 'update') {
+      const { error } = await supabase
+        .from('customers')
+        .update({
+          ...(input.fullName ? { full_name: input.fullName } : {}),
+          updated_at: now,
+        })
+        .eq('email', input.email);
+      if (error) {
+        console.error('Failed to update customer', error.message);
+      }
+    }
+
+    if (input.stripeSubscriptionId) {
+      const subscriptionRow = await supabase
+        .from('subscriptions')
+        .select('id')
+        .eq('stripe_subscription_id', input.stripeSubscriptionId)
+        .maybeSingle();
+      if (subscriptionRow.error) {
+        console.error('Failed to read subscription', subscriptionRow.error.message);
+      } else if (billingWritePlan(input.eventType, hasAuth, Boolean(subscriptionRow.data)) === 'update') {
+        const { error } = await supabase
+          .from('subscriptions')
+          .update({
+            status: input.subscriptionStatus,
+            next_billing_date: input.periodEnd,
+            updated_at: now,
+          })
+          .eq('stripe_subscription_id', input.stripeSubscriptionId);
+        if (error) {
+          console.error('Failed to update subscription', error.message);
+        }
+      }
+    }
+    return;
   }
 
   const { error } = await supabase.from('billing_statuses').upsert(billingPayload, { onConflict: 'email' });
@@ -391,6 +462,7 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     periodEnd,
     fullName,
     subscriptionStatus: status,
+    eventType: type,
   });
 }
 

@@ -125,6 +125,8 @@ In Xcode: set your Apple Developer team under **Signing & Capabilities**, pick a
 
 Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Quotemate Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
 
+`STRIPE_SECRET_KEY` used by `account-actions` must belong to the Focus Advantage Stripe account. It must not be a key from the shared QuoteMate / SubQuotes account. This README currently implies that shared account in the sentence above ("on the Quotemate Stripe account") and again under Stripe Dashboard webhook ("Quotemate / `acct` used by Payment Link `plink_1UCrhwIntRZlTVTNWoWvMfzy`"). Those describe the payment link and webhook that live on Quotemate today. Account deletion must use the Focus Advantage account so it cannot cancel another product's subscription on a shared customer. Set `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` to that account's price and product ids. If both are empty, deletion fails closed.
+
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
 
 ### Edge Functions
@@ -132,7 +134,7 @@ Signed-in checkout prefills the magic-link email. Guest checkout can still pay; 
 | Function | JWT | Role |
 | --- | --- | --- |
 | `stripe-webhook` | `verify_jwt=false` | Stripe signature required |
-| `billing-status` | `verify_jwt=false` | Reads `billing_statuses` by email (JWT email wins when present) |
+| `billing-status` | `verify_jwt=true` | Reads `billing_statuses` for the signed-in user |
 
 Webhook URL (exact):
 
@@ -144,17 +146,17 @@ Webhook URL (exact):
 supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
 ```
 
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. `STRIPE_SECRET_KEY` (or `STRIPE_API_KEY`) is used to look up customer email when a webhook payload does not include it.
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. The webhook also accepts `STRIPE_API_KEY` when `STRIPE_SECRET_KEY` is unset, and uses it only to look up a customer email missing from the payload. `account-actions` reads `STRIPE_SECRET_KEY` only. Also set `ACCOUNT_ACTIONS_ENABLED` to the string `true` before that function will run, plus `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS`.
 
 ### Deploy
 
 ```bash
 supabase db push
 supabase functions deploy stripe-webhook --no-verify-jwt
-supabase functions deploy billing-status --no-verify-jwt
+supabase functions deploy billing-status
 ```
 
-Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
+Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor. Deploy `stripe-webhook` with **Verify JWT** turned **off**. Deploy `billing-status` with **Verify JWT** turned **on**.
 
 ### Stripe Dashboard webhook
 

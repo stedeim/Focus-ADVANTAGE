@@ -50,6 +50,15 @@ async function stripe(path: string, call?: StripeCall): Promise<unknown> {
   }
 }
 
+function idList(name: string): Set<string> {
+  return new Set(
+    (Deno.env.get(name) ?? '')
+      .split(',')
+      .map((value) => value.trim())
+      .filter((value) => value.length > 0),
+  );
+}
+
 async function verifyUser(admin: SupabaseClient, token: string): Promise<VerifiedUser | null> {
   const { data, error } = await admin.auth.getUser(token);
   const user = data.user;
@@ -57,10 +66,20 @@ async function verifyUser(admin: SupabaseClient, token: string): Promise<Verifie
   if (error || !user?.id || !email) {
     return null;
   }
+  let claims: Record<string, unknown> = {};
+  try {
+    const { data: claimData, error: claimError } = await admin.auth.getClaims(token);
+    if (!claimError && claimData?.claims && typeof claimData.claims === 'object') {
+      claims = claimData.claims as unknown as Record<string, unknown>;
+    }
+  } catch {
+    claims = {};
+  }
   return {
     id: user.id,
     email,
     emailConfirmed: Boolean(user.email_confirmed_at),
+    claims,
   };
 }
 
@@ -190,6 +209,11 @@ async function savePreferences(admin: SupabaseClient, userId: string, preference
 }
 
 const handler = createAccountHandler({
+  enabled: () => Deno.env.get('ACCOUNT_ACTIONS_ENABLED') === 'true',
+  allowlist: () => ({
+    prices: idList('FA_STRIPE_PRICE_IDS'),
+    products: idList('FA_STRIPE_PRODUCT_IDS'),
+  }),
   verifyUser: async (token) => verifyUser(serviceClient(), token),
   lookupBilling: (email, userId) => lookupBilling(serviceClient(), email, userId),
   stripe,

@@ -121,7 +121,7 @@ export async function purgeUserData(db: Db, input: PurgeInput): Promise<void> {
       ['table', 'column'],
     );
   }
-  await requireDelete(await db.deleteEq('newsletter_signups', 'email', email), ['table']);
+  await requireDelete(await db.deleteEq('newsletter_signups', 'email', email), ['table', 'column']);
 
   for (const table of OPTIONAL_USER_TABLES) {
     await requireDelete(await db.deleteEq(table, 'user_id', input.userId), ['table', 'column']);

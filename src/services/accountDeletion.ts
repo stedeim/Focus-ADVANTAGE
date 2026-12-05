@@ -52,6 +52,22 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
     return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
   }
 
+  let payload: { code?: string; deleted?: unknown } = {};
+  try {
+    payload = (await response.json()) as { code?: string; deleted?: unknown };
+  } catch {
+    payload = {};
+  }
+
+  if (payload.code === 'cancelled_not_deleted') {
+    return deletionBlocked('Your subscription was cancelled, but the account was not deleted. Please try again.');
+  }
+  if (payload.code === 'contact_support') {
+    return deletionBlocked('We could not match this account to its billing record. Email support to finish deleting the account.');
+  }
+  if (payload.code === 'reauth_required') {
+    return deletionBlocked('Sign in again, then delete your account within 10 minutes.');
+  }
   if (response.status === 401) {
     return deletionBlocked('Sign in again to delete your account.');
   }
@@ -63,13 +79,7 @@ async function deleteWithAccountActions(confirmCancelSubscription: boolean): Pro
     return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
   }
 
-  let deleted = false;
-  try {
-    const payload = (await response.json()) as { deleted?: unknown };
-    deleted = payload.deleted === true;
-  } catch {
-    deleted = false;
-  }
+  const deleted = payload.deleted === true;
   if (!deleted) {
     return deletionBlocked('The account could not be deleted. Nothing was removed. Please try again.');
   }
