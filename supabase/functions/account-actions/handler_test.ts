@@ -45,6 +45,20 @@ function activeSub(overrides: Record<string, unknown> = {}) {
   };
 }
 
+function deletionMarkerResponse(path: string, call?: StripeCall) {
+  if ((call?.method ?? 'GET') !== 'POST' || !path.startsWith('customers/cus_')) {
+    return null;
+  }
+  const deletedAt = call?.body?.get('metadata[fa_account_deleted_at]');
+  if (call?.body?.get('metadata[fa_account_deleted]') !== 'true' || !deletedAt) {
+    throw new Error('deletion marker was not set');
+  }
+  return {
+    id: path.slice('customers/'.length),
+    metadata: { fa_account_deleted: 'true', fa_account_deleted_at: deletedAt },
+  };
+}
+
 function deps(overrides: Partial<AccountDeps> = {}) {
   const calls: Call[] = [];
   const order: string[] = [];
@@ -63,6 +77,10 @@ function deps(overrides: Partial<AccountDeps> = {}) {
       const method = call?.method ?? 'GET';
       calls.push({ path, method, body: call?.body });
       order.push(`${method} ${path}`);
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (path.startsWith('customers/search')) {
         return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
       }
@@ -218,6 +236,10 @@ Deno.test('Stripe cancel failure deletes nothing', async () => {
   const order: string[] = [];
   const { handler } = deps({
     stripe: (path, call) => {
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (call?.method === 'DELETE') {
         order.push('cancel');
         throw new StripeCallError(402);
@@ -251,6 +273,10 @@ Deno.test('a later Stripe cancel failure still deletes nothing', async () => {
   const order: string[] = [];
   const { handler } = deps({
     stripe: (path, call) => {
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (path.startsWith('customers/search')) {
         return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
       }
@@ -357,6 +383,10 @@ Deno.test('an already canceled subscription is not canceled again', async () => 
   const { handler } = deps({
     stripe: (path, call) => {
       methods.push(call?.method ?? 'GET');
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (path.startsWith('customers/search')) {
         return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
       }
@@ -378,6 +408,10 @@ Deno.test('a canceled-at-Stripe 404 is idempotent and still purges', async () =>
   const order: string[] = [];
   const { handler } = deps({
     stripe: (path, call) => {
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (call?.method === 'DELETE') {
         order.push('cancel');
         throw new StripeCallError(404);
@@ -553,6 +587,10 @@ Deno.test('a mixed customer cancels only Focus Advantage subscriptions', async (
   const { handler } = deps({
     lookupBilling: () => Promise.resolve({ customerIds: ['cus_mix'], subscriptionIds: [] }),
     stripe: (path, call) => {
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (path.startsWith('customers/search')) {
         return Promise.resolve({ data: [{ id: 'cus_mix', email: 'person@example.com' }], has_more: false });
       }
@@ -582,6 +620,10 @@ Deno.test('a cancel response that is not canceled deletes nothing', async () => 
   const seen: string[] = [];
   const { handler } = deps({
     stripe: (path, call) => {
+      const marked = deletionMarkerResponse(path, call);
+      if (marked) {
+        return Promise.resolve(marked);
+      }
       if (path.startsWith('customers/search')) {
         return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
       }
@@ -605,4 +647,37 @@ Deno.test('a cancel response that is not canceled deletes nothing', async () => 
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
   assertEquals(response.status, 502, 'status');
   assertEquals(seen, [], 'no purge');
+});
+
+Deno.test('a deletion-marker failure purges nothing and cancels nothing', async () => {
+  const seen: string[] = [];
+  const { handler } = deps({
+    stripe: (path, call) => {
+      seen.push(call?.method ?? 'GET');
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({ data: [activeSub()], has_more: false });
+      }
+      if ((call?.method ?? 'GET') === 'POST') {
+        throw new StripeCallError(500);
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+    purgeAccount: () => {
+      seen.push('purge');
+      return Promise.resolve();
+    },
+    deleteAuthUser: () => {
+      seen.push('deleteUser');
+      return Promise.resolve();
+    },
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  assertEquals(response.status, 502, 'status');
+  assertEquals(seen.includes('DELETE'), false, 'no cancel');
+  assertEquals(seen.includes('purge'), false, 'no purge');
+  assertEquals(seen.includes('deleteUser'), false, 'no deleteUser');
+  assertEquals(seen.includes('POST'), true, 'marker was attempted');
 });

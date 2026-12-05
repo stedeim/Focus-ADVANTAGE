@@ -301,7 +301,12 @@ async function blockingSubscriptions(
   hints: BillingHints,
   stripe: AccountDeps['stripe'],
   allowlist: ProductAllowlist,
-): Promise<{ blocking: StripeSubscription[]; customerIds: string[]; subscriptionIds: string[] }> {
+): Promise<{
+  blocking: StripeSubscription[];
+  faCustomerIds: string[];
+  customerIds: string[];
+  subscriptionIds: string[];
+}> {
   const customers = await searchCustomers(email, stripe);
   for (const id of hints.customerIds) {
     await customerFromHint(id, email, stripe, customers);
@@ -339,11 +344,32 @@ async function blockingSubscriptions(
     isOngoingSubscription(subscription.status) &&
     subscription.items.some((item) => isFocusAdvantageItem(item, allowlist))
   );
+  const faCustomerIds = [...new Set(
+    [...seen.values()]
+      .filter((subscription) => subscription.items.some((item) => isFocusAdvantageItem(item, allowlist)))
+      .map((subscription) => subscription.customer),
+  )];
   return {
     blocking,
+    faCustomerIds,
     customerIds: [...customers.keys()],
     subscriptionIds: [...seen.keys()],
   };
+}
+
+async function markAccountDeleted(customerId: string, deletedAt: string, stripe: AccountDeps['stripe']) {
+  const body = new URLSearchParams({
+    'metadata[fa_account_deleted]': 'true',
+    'metadata[fa_account_deleted_at]': deletedAt,
+  });
+  const result = await readStripe(stripe, `customers/${encodeURIComponent(customerId)}`, { method: 'POST', body });
+  if (result.missing) {
+    throw new StripeCallError(502);
+  }
+  const metadata = asRecord(result.body.metadata);
+  if (metadata?.fa_account_deleted !== 'true') {
+    throw new StripeCallError(502);
+  }
 }
 
 async function cancelSubscription(id: string, stripe: AccountDeps['stripe']) {
@@ -510,6 +536,10 @@ export function createAccountHandler(deps: AccountDeps) {
 
     let cancelled = 0;
     try {
+      const deletedAt = new Date().toISOString();
+      for (const customerId of found.faCustomerIds) {
+        await markAccountDeleted(customerId, deletedAt, deps.stripe);
+      }
       for (const subscription of found.blocking) {
         await cancelSubscription(subscription.id, deps.stripe);
         cancelled += 1;

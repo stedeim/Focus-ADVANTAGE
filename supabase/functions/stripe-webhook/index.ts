@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { billingWritePlan, isUpdateOnlySubscriptionEvent } from './retention.ts';
+import { accountDeletedAfterGet, billingWritePlan, expandedAccountDeleted, isUpdateOnlySubscriptionEvent } from './retention.ts';
 
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
@@ -233,42 +233,48 @@ async function resolveEmail(
   return emailFromStripeCustomer(customerId);
 }
 
-function authUsersFrom(body: unknown): Array<{ email?: unknown }> {
-  if (Array.isArray(body)) {
-    return body as Array<{ email?: unknown }>;
+function customerIdOf(value: unknown): string | null {
+  if (typeof value === 'string' && value.startsWith('cus_')) {
+    return value;
   }
-  const record = asRecord(body);
-  return Array.isArray(record?.users) ? record.users as Array<{ email?: unknown }> : [];
+  const record = asRecord(value);
+  return typeof record?.id === 'string' && record.id.startsWith('cus_') ? record.id : null;
 }
 
-/** Service-role Auth admin lookup. Matches the email exactly; the filter itself is a substring. */
-async function authUserExists(email: string): Promise<boolean> {
-  const target = email.trim().toLowerCase();
-  const base = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
-  const key = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
-  for (let page = 1; page <= 5; page += 1) {
-    const response = await fetch(
-      `${base}/auth/v1/admin/users?filter=${encodeURIComponent(target)}&page=${page}&per_page=50`,
-      {
-        headers: {
-          Authorization: `Bearer ${key}`,
-          apikey: key,
-        },
-      },
-    );
+/**
+ * Read fa_account_deleted from an expanded customer on the event.
+ * If the event only has a customer id, retrieve that customer once.
+ * A failed GET fails open (returns false): the billing write proceeds so a
+ * Stripe lookup error cannot drop a Payment Link purchase made before signup.
+ * A successful GET is trusted, including fa_account_deleted=true, which skips
+ * the write.
+ */
+async function accountDeletedMarker(object: JsonMap): Promise<boolean> {
+  const customer = object.customer;
+  const expanded = expandedAccountDeleted(customer);
+  if (expanded !== null) {
+    return expanded;
+  }
+  const customerId = customerIdOf(customer);
+  if (!customerId) {
+    return false;
+  }
+  const secret = optionalEnv('STRIPE_SECRET_KEY') || optionalEnv('STRIPE_API_KEY');
+  if (!secret) {
+    return accountDeletedAfterGet(true, null);
+  }
+  try {
+    const response = await fetch(`https://api.stripe.com/v1/customers/${encodeURIComponent(customerId)}`, {
+      headers: { Authorization: `Bearer ${secret}` },
+    });
     if (!response.ok) {
       await response.body?.cancel();
-      throw new Error('auth lookup failed');
+      return accountDeletedAfterGet(true, null);
     }
-    const users = authUsersFrom(await response.json());
-    if (users.some((user) => typeof user.email === 'string' && user.email.trim().toLowerCase() === target)) {
-      return true;
-    }
-    if (users.length < 50) {
-      return false;
-    }
+    return accountDeletedAfterGet(false, await response.json());
+  } catch {
+    return accountDeletedAfterGet(true, null);
   }
-  throw new Error('auth lookup failed');
 }
 
 async function upsertCustomer(supabase: SupabaseClient, email: string, fullName: string | null) {
@@ -335,6 +341,7 @@ async function upsertBilling(
     fullName: string | null;
     subscriptionStatus: string | null;
     eventType: string;
+    accountDeleted: boolean;
   },
 ) {
   const now = new Date().toISOString();
@@ -353,8 +360,7 @@ async function upsertBilling(
     billingPayload.current_period_end = input.periodEnd;
   }
 
-  const hasAuth = await authUserExists(input.email);
-  if (!hasAuth) {
+  if (input.accountDeleted) {
     console.info('stripe billing write skipped', input.eventType);
     return;
   }
@@ -364,7 +370,7 @@ async function upsertBilling(
     if (billingRow.error) {
       throw new Error('billing lookup failed');
     }
-    if (billingWritePlan(input.eventType, hasAuth, Boolean(billingRow.data)) === 'update') {
+    if (billingWritePlan(input.eventType, false, Boolean(billingRow.data)) === 'update') {
       const { error } = await supabase.from('billing_statuses').update(billingPayload).eq('email', input.email);
       if (error) {
         throw new Error('billing update failed');
@@ -381,7 +387,7 @@ async function upsertBilling(
     const customerRow = await supabase.from('customers').select('id').eq('email', input.email).maybeSingle();
     if (customerRow.error) {
       console.error('Failed to read customer', customerRow.error.message);
-    } else if (billingWritePlan(input.eventType, hasAuth, Boolean(customerRow.data)) === 'update') {
+    } else if (billingWritePlan(input.eventType, false, Boolean(customerRow.data)) === 'update') {
       const { error } = await supabase
         .from('customers')
         .update({
@@ -402,7 +408,7 @@ async function upsertBilling(
         .maybeSingle();
       if (subscriptionRow.error) {
         console.error('Failed to read subscription', subscriptionRow.error.message);
-      } else if (billingWritePlan(input.eventType, hasAuth, Boolean(subscriptionRow.data)) === 'update') {
+      } else if (billingWritePlan(input.eventType, false, Boolean(subscriptionRow.data)) === 'update') {
         const { error } = await supabase
           .from('subscriptions')
           .update({
@@ -471,6 +477,12 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     return;
   }
 
+  const accountDeleted = await accountDeletedMarker(object);
+  if (accountDeleted) {
+    console.info('stripe billing write skipped', type);
+    return;
+  }
+
   let premiumActive = false;
   if (type === 'checkout.session.completed') {
     const paid = asString(object.payment_status) !== 'unpaid';
@@ -498,6 +510,7 @@ async function applyEvent(supabase: SupabaseClient, type: string, object: JsonMa
     fullName,
     subscriptionStatus: status,
     eventType: type,
+    accountDeleted,
   });
 }
 
