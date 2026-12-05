@@ -141,6 +141,22 @@ Deno.test('newsletter_signups without an email column is skipped', async () => {
   assert(calls.some((call) => call.table === 'customers' && call.op === 'delete'), 'customers still purged');
 });
 
+Deno.test('an exception after a successful delete stays touched', async () => {
+  const base = fake();
+  const db: Db = {
+    ...base.db,
+    selectEq: () => {
+      throw new Error('db down');
+    },
+  };
+  try {
+    await purgeUserData(db, input);
+    throw new Error('expected purge to throw');
+  } catch (error) {
+    assert(error instanceof PurgeError && error.touched === true, 'touched after the email delete');
+  }
+});
+
 Deno.test('subscriptions without an email column still purge through the customer', async () => {
   const { db, calls } = fake({
     'delete:subscriptions.email': { code: '42703', message: 'column "email" of relation "subscriptions" does not exist' },

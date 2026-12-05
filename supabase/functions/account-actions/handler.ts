@@ -66,10 +66,35 @@ export class AccountSupportError extends Error {
 }
 
 export class AuthFailure extends Error {
-  constructor(readonly code: 'account_not_found') {
+  constructor(readonly code: 'account_not_found' | 'transient') {
     super(code);
     this.name = 'AuthFailure';
   }
+}
+
+/** Invalid-token failures stay 401. Network and 5xx failures are transient. */
+export function classifyGetUserError(
+  error: { code?: string; message?: string; status?: number } | null | undefined,
+): 'none' | 'not_found' | 'invalid' | 'transient' {
+  if (!error) {
+    return 'none';
+  }
+  if (isUserNotFound(error)) {
+    return 'not_found';
+  }
+  const status = typeof error.status === 'number' ? error.status : null;
+  const code = (error.code ?? '').toLowerCase();
+  const message = (error.message ?? '').toLowerCase();
+  if (
+    status === 401 ||
+    status === 403 ||
+    code.includes('jwt') ||
+    message.includes('invalid token') ||
+    message.includes('malformed')
+  ) {
+    return 'invalid';
+  }
+  return 'transient';
 }
 
 export function isUserNotFound(error: { code?: string; message?: string } | null | undefined): boolean {
@@ -450,6 +475,25 @@ async function classifyOngoingSubscription(
   return current;
 }
 
+async function clearAccountDeleted(customerId: string, stripe: AccountDeps['stripe']): Promise<boolean> {
+  try {
+    const result = await readStripe(stripe, `customers/${encodeURIComponent(customerId)}`, {
+      method: 'POST',
+      body: new URLSearchParams({
+        'metadata[fa_account_deleted]': '',
+        'metadata[fa_account_deleted_at]': '',
+      }),
+    });
+    if (result.missing) {
+      return false;
+    }
+    const metadata = asRecord(result.body.metadata);
+    return metadata?.fa_account_deleted !== 'true';
+  } catch {
+    return false;
+  }
+}
+
 async function markAccountDeleted(customerId: string, deletedAt: string, stripe: AccountDeps['stripe']) {
   const body = new URLSearchParams({
     'metadata[fa_account_deleted]': 'true',
@@ -568,6 +612,10 @@ export function createAccountHandler(deps: AccountDeps) {
       if (error instanceof AuthFailure && error.code === 'account_not_found') {
         return authFailure(origin, ACCOUNT_NOT_FOUND_CODE, 'Account not found');
       }
+      if (error instanceof AuthFailure && error.code === 'transient') {
+        console.error('account-actions failed', error.name);
+        return failedNoChange(origin, error);
+      }
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
       return failedNoChange(origin, error);
     }
@@ -657,18 +705,33 @@ export function createAccountHandler(deps: AccountDeps) {
     // purge, or deleteUser fails, the code is cancelled_not_deleted rather than
     // failed_no_change, even when no subscription cancel has succeeded yet.
     let billingChanged = false;
+    let cancelledAny = false;
+    const taggedCustomers: string[] = [];
     try {
       const deletedAt = new Date().toISOString();
       for (const customerId of found.faCustomerIds) {
         await markAccountDeleted(customerId, deletedAt, deps.stripe);
+        taggedCustomers.push(customerId);
         billingChanged = true;
       }
       for (const subscription of found.blocking) {
         await cancelSubscription(subscription.id, deps.stripe);
+        cancelledAny = true;
         billingChanged = true;
       }
     } catch (error) {
       console.error('account-actions failed', error instanceof Error ? error.name : 'unknown');
+      if (!cancelledAny && taggedCustomers.length > 0) {
+        let rolledBack = true;
+        for (const customerId of taggedCustomers) {
+          if (!await clearAccountDeleted(customerId, deps.stripe)) {
+            rolledBack = false;
+          }
+        }
+        if (rolledBack) {
+          return failedNoChange(origin, error);
+        }
+      }
       if (billingChanged) {
         return cancelledNotDeleted(origin);
       }

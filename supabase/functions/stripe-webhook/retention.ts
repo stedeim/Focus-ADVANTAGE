@@ -2,13 +2,17 @@
 // user does not block a billing write.
 //
 // fa_account_deleted blocks events that belong to the deleted account.
-// checkout.session.completed and customer.subscription.created that were created
-// after fa_account_deleted_at are a new purchase: write them and clear the marker.
-// invoice.paid, subscription.updated and subscription.deleted are skipped only
-// when the subscription's created time is at or before fa_account_deleted_at.
+// checkout.session.completed and customer.subscription.created are a new purchase
+// when their created time, in whole seconds, is >= floor(fa_account_deleted_at).
+// The same second counts as a new purchase because Stripe's `created` is unix
+// seconds and the deletion timestamp has milliseconds. Those events write and
+// clear the marker.
+// invoice.paid, subscription.updated and subscription.deleted skip when the
+// subscription's created second is <= floor(fa_account_deleted_at).
 //
-// A customer GET that fails is not a decision. The webhook returns 500 and
-// writes nothing so Stripe retries the event.
+// A missing or unparseable fa_account_deleted_at still skips. If the customer
+// is tagged and `created` cannot be resolved, the caller returns 500 and writes
+// nothing so Stripe retries, unless the subscription is a genuine 404.
 
 const UPDATE_ONLY = new Set(['customer.subscription.deleted', 'customer.subscription.updated']);
 const REOPEN = new Set(['checkout.session.completed', 'customer.subscription.created']);
@@ -59,29 +63,38 @@ export function expandedAccountDeleted(customer: unknown): boolean | null {
 
 export function tombstoneAction(input: {
   type: string;
+  tagged: boolean;
   deletedAt: string | null;
   createdUnix: number | null;
   getFailed: boolean;
+  /** True only for a subscription GET that returned 404. */
+  subscriptionMissing: boolean;
 }): TombstoneAction {
   if (input.getFailed) {
     return 'retry';
   }
-  if (!input.deletedAt) {
+  if (!input.tagged) {
     return 'write';
   }
-  const deletedMs = Date.parse(input.deletedAt);
-  const createdMs = input.createdUnix == null ? null : input.createdUnix * 1000;
-  const comparable = createdMs != null && Number.isFinite(deletedMs);
-  const newer = comparable && createdMs > deletedMs;
-  const olderOrEqual = comparable && createdMs <= deletedMs;
-
+  const deletedMs = input.deletedAt ? Date.parse(input.deletedAt) : Number.NaN;
+  if (!Number.isFinite(deletedMs)) {
+    return 'skip';
+  }
+  if (input.createdUnix == null) {
+    return input.subscriptionMissing ? 'skip' : 'retry';
+  }
+  const deletedSeconds = Math.floor(deletedMs / 1000);
+  const createdSeconds = input.createdUnix;
   if (REOPEN.has(input.type)) {
-    return newer ? 'write_and_clear' : 'skip';
+    return createdSeconds >= deletedSeconds ? 'write_and_clear' : 'skip';
   }
-  if (SUBSCRIPTION_SCOPED.has(input.type)) {
-    return olderOrEqual ? 'skip' : 'write';
+  if (SUBSCRIPTION_SCOPED.has(input.type) && createdSeconds <= deletedSeconds) {
+    return 'skip';
   }
-  return olderOrEqual ? 'skip' : 'write';
+  if (createdSeconds <= deletedSeconds) {
+    return 'skip';
+  }
+  return 'write';
 }
 
 export function billingWritePlan(

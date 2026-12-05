@@ -129,7 +129,9 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage 
 
 ### account-actions response codes
 
-`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count.
+`account-actions` is off unless `ACCOUNT_ACTIONS_ENABLED` is the string `true`. A written `fa_account_deleted` tag counts as a billing change. If a cancel fails after that tag is written, the function clears the tag; a successful clear with no cancelled subscription is `failed_no_change`, and a failed clear is `cancelled_not_deleted`. A table counts as touched when a delete statement runs without error, including a delete of zero rows. A missing table or column does not count.
+
+Checkout and `customer.subscription.created` compare `created` with `fa_account_deleted_at` in whole seconds. `created >= floor(fa_account_deleted_at)` is a new purchase, including a rebuy in the same second, because Stripe stores `created` as unix seconds. `invoice.paid`, `subscription.updated`, and `subscription.deleted` are still skipped when the subscription's created second is at or before that floored time. A tag with a missing or unparseable `fa_account_deleted_at` skips the write. If the customer is tagged and `created` cannot be resolved, the webhook returns 500 and writes nothing so Stripe retries, unless the subscription GET is a 404. A failed customer GET is the same 500 retry. The log line is the event type only.
 
 | HTTP | Code | Meaning |
 | --- | --- | --- |
@@ -144,10 +146,10 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage 
 | 404 | | `ACCOUNT_ACTIONS_ENABLED` is not `true`. No auth or Stripe work. |
 | 405 | | Method other than POST. |
 | 409 | `subscription_confirmation_required` | An ongoing Focus Advantage subscription needs `confirm_cancel_subscription: true`. Nothing was changed. |
-| 500 | `failed_no_change` | No tag, cancel, purge delete, or user delete happened. |
+| 500 | `failed_no_change` | No tag remains, no subscription was cancelled, and no delete statement ran. This includes a cancel failure whose deletion tag was rolled back, and a transient auth lookup (network or 5xx). |
 | 502 | `failed_no_change` | Same outcome when the failure was a Stripe error. |
 | 500 | `partial_purge` | No billing change, but at least one table delete ran, then a later step failed. |
-| 500 | `cancelled_not_deleted` | A deletion tag was saved or a subscription was cancelled, and a later step failed. |
+| 500 | `cancelled_not_deleted` | A deletion tag is still saved, or a subscription was cancelled, and a later step failed. |
 | 503 | `not_configured` | `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` are both empty. Nothing was changed. |
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.

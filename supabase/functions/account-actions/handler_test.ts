@@ -1,4 +1,4 @@
-import { AuthFailure, createAccountHandler, StripeCallError, type AccountDeps, type StripeCall } from './handler.ts';
+import { AuthFailure, classifyGetUserError, createAccountHandler, StripeCallError, type AccountDeps, type StripeCall } from './handler.ts';
 import { PurgeError } from './purge.ts';
 import {
   ALLOWED_ORIGINS,
@@ -51,8 +51,12 @@ function deletionMarkerResponse(path: string, call?: StripeCall) {
   if ((call?.method ?? 'GET') !== 'POST' || !path.startsWith('customers/cus_')) {
     return null;
   }
+  const flag = call?.body?.get('metadata[fa_account_deleted]');
+  if (flag === '') {
+    return { id: path.slice('customers/'.length), metadata: {} };
+  }
   const deletedAt = call?.body?.get('metadata[fa_account_deleted_at]');
-  if (call?.body?.get('metadata[fa_account_deleted]') !== 'true' || !deletedAt) {
+  if (flag !== 'true' || !deletedAt) {
     throw new Error('deletion marker was not set');
   }
   return {
@@ -263,9 +267,9 @@ Deno.test('Stripe cancel failure deletes nothing', async () => {
   });
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
   const body = await response.json();
-  assertEquals(response.status, 500, 'status');
-  assertEquals(body.code, 'cancelled_not_deleted', 'tag was written before the cancel failed');
-  assertEquals(body.error, CANCELLED_NOT_DELETED_MESSAGE, 'exact message');
+  assertEquals(response.status, 502, 'status');
+  assertEquals(body.code, 'failed_no_change', 'tag rollback succeeded');
+  assertEquals(body.error, 'Nothing was removed.', 'exact message');
   assertEquals(JSON.stringify(body).includes('stripe'), false, 'no stripe detail');
   assertEquals(order.includes('cancel'), true, 'cancel was attempted');
   assertEquals(order.includes('purge'), false, 'purge');
@@ -650,9 +654,9 @@ Deno.test('a cancel response that is not canceled deletes nothing', async () => 
   });
   const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
   const body = await response.json();
-  assertEquals(response.status, 500, 'status');
-  assertEquals(body.code, 'cancelled_not_deleted', 'tag was already written');
-  assertEquals(body.error, CANCELLED_NOT_DELETED_MESSAGE, 'exact message');
+  assertEquals(response.status, 502, 'status');
+  assertEquals(body.code, 'failed_no_change', 'tag rollback succeeded');
+  assertEquals(body.error, 'Nothing was removed.', 'exact message');
   assertEquals(seen, [], 'no purge');
 });
 
@@ -841,4 +845,83 @@ Deno.test('a touched purge with no billing change is partial_purge', async () =>
   assertEquals(response.status, 500, 'status');
   assertEquals(body.code, 'partial_purge', 'code');
   assertEquals(body.error, PARTIAL_PURGE_MESSAGE, 'exact message');
+});
+
+Deno.test('a cancel failure rolls the deletion tag back', async () => {
+  let posts = 0;
+  const { handler: rolledBack } = deps({
+    stripe: (path, call) => {
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({ data: [activeSub()], has_more: false });
+      }
+      if ((call?.method ?? 'GET') === 'POST') {
+        posts += 1;
+        if (posts === 1) {
+          return Promise.resolve(deletionMarkerResponse(path, call));
+        }
+        return Promise.resolve({ id: 'cus_1', metadata: {} });
+      }
+      if (call?.method === 'DELETE') {
+        throw new StripeCallError(500);
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  const cleared = await rolledBack(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const clearedBody = await cleared.json();
+  assertEquals(cleared.status, 502, 'rollback status');
+  assertEquals(clearedBody.code, 'failed_no_change', 'rollback code');
+  assertEquals(posts >= 2, true, 'tag and rollback');
+
+  let failedPosts = 0;
+  const { handler: stuck } = deps({
+    stripe: (path, call) => {
+      if (path.startsWith('customers/search')) {
+        return Promise.resolve({ data: [{ id: 'cus_1', email: 'person@example.com' }], has_more: false });
+      }
+      if (path.startsWith('subscriptions?')) {
+        return Promise.resolve({ data: [activeSub()], has_more: false });
+      }
+      if ((call?.method ?? 'GET') === 'POST') {
+        failedPosts += 1;
+        if (failedPosts === 1) {
+          return Promise.resolve({
+            id: 'cus_1',
+            metadata: { fa_account_deleted: 'true', fa_account_deleted_at: '2026-06-01T00:00:00.000Z' },
+          });
+        }
+        throw new StripeCallError(500);
+      }
+      if (call?.method === 'DELETE') {
+        throw new StripeCallError(500);
+      }
+      throw new Error(`unexpected ${path}`);
+    },
+  });
+  const kept = await stuck(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const keptBody = await kept.json();
+  assertEquals(kept.status, 500, 'stuck status');
+  assertEquals(keptBody.code, 'cancelled_not_deleted', 'stuck code');
+  assertEquals(keptBody.error, CANCELLED_NOT_DELETED_MESSAGE, 'exact message');
+});
+
+Deno.test('a transient auth error is failed_no_change', async () => {
+  const { handler } = deps({
+    verifyUser: () => Promise.reject(new AuthFailure('transient')),
+  });
+  const response = await handler(post({ action: 'delete', confirm_cancel_subscription: true }));
+  const body = await response.json();
+  assertEquals(response.status, 500, 'status');
+  assertEquals(body.code, 'failed_no_change', 'code');
+  assertEquals(body.code === 'unauthorized', false, 'not a 401');
+});
+
+Deno.test('classifyGetUserError treats network and 5xx as transient', () => {
+  assertEquals(classifyGetUserError({ message: 'network error' }), 'transient', 'network');
+  assertEquals(classifyGetUserError({ status: 500, message: 'internal' }), 'transient', '5xx');
+  assertEquals(classifyGetUserError({ status: 401, message: 'invalid token' }), 'invalid', 'invalid token');
+  assertEquals(classifyGetUserError({ code: 'user_not_found' }), 'not_found', 'missing user');
 });

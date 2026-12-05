@@ -115,16 +115,23 @@ export async function purgeUserData(db: Db, input: PurgeInput): Promise<{ touche
     return subscriptionsByEmail;
   });
   if (subscriptionsByEmail !== 'table') {
-    const customers = await db.selectEq('customers', 'id', 'email', email);
-    const customerGap = schemaGap(customers.error);
     let customerRowIds: string[] = [];
-    if (customers.error && customerGap !== 'table' && customerGap !== 'column') {
+    try {
+      const customers = await db.selectEq('customers', 'id', 'email', email);
+      const customerGap = schemaGap(customers.error);
+      if (customers.error && customerGap !== 'table' && customerGap !== 'column') {
+        throw new Error('delete_failed');
+      }
+      if (!customers.error) {
+        customerRowIds = customers.rows
+          .map((row) => row.id)
+          .filter((id): id is string => typeof id === 'string' && id.length > 0);
+      }
+    } catch (error) {
+      if (error instanceof PurgeError) {
+        throw error;
+      }
       throw new PurgeError(touched);
-    }
-    if (!customers.error) {
-      customerRowIds = customers.rows
-        .map((row) => row.id)
-        .filter((id): id is string => typeof id === 'string' && id.length > 0);
     }
     if (customerRowIds.length > 0) {
       await step(async () => requireDelete(await db.deleteIn('subscriptions', 'customer_id', customerRowIds), ['table', 'column']));

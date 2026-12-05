@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2.115.0';
 import type { EmailPreferences } from '../_shared/accountPolicy.ts';
-import { AuthFailure, createAccountHandler, isUserNotFound, StripeCallError, type StripeCall, type VerifiedUser } from './handler.ts';
+import { AuthFailure, classifyGetUserError, createAccountHandler, StripeCallError, type StripeCall, type VerifiedUser } from './handler.ts';
 import { FAILED_NO_CHANGE_CODE, jsonResponse, normalizeEmail } from './http.ts';
 import { purgeUserData, schemaGap, type Db, type DbError } from './purge.ts';
 
@@ -61,11 +61,15 @@ function idList(name: string): Set<string> {
 
 async function verifyUser(admin: SupabaseClient, token: string): Promise<VerifiedUser | null> {
   const { data, error } = await admin.auth.getUser(token);
-  if (isUserNotFound(error)) {
+  const authError = classifyGetUserError(error);
+  if (authError === 'not_found') {
     throw new AuthFailure('account_not_found');
   }
+  if (authError === 'transient') {
+    throw new AuthFailure('transient');
+  }
   const user = data.user;
-  if (error || !user?.id) {
+  if (authError === 'invalid' || !user?.id) {
     return null;
   }
   const email = normalizeEmail(user.email);
