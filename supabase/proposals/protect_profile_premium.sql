@@ -1,6 +1,7 @@
 -- PROPOSAL, NOT FOR THIS DEPLOY.
+-- This file lives outside supabase/migrations, so `supabase db push` cannot apply it.
+-- Applying it needs the Owner's yes.
 -- The billing-status function deploy does not run this file and does not need SQL.
--- Do not apply it with that deploy. Do not run supabase db push for the function lock.
 --
 -- Idempotent. Stops authenticated users from setting their own profiles.premium_active.
 -- A BEFORE INSERT OR UPDATE trigger keeps NEW.premium_active false on insert and
@@ -9,7 +10,7 @@
 --
 -- This is stricter than 20260909021700_billing_rls_and_indexes.sql, which also
 -- lets postgres and supabase_admin through. Applying this proposal replaces
--- that function. Leave it unapplied until that change is chosen on its own.
+-- that function. Leave it unapplied until the Owner says yes.
 
 create or replace function public.protect_profile_premium()
 returns trigger

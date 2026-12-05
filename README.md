@@ -155,6 +155,8 @@ supabase functions deploy billing-status --project-ref zsswidmafowdlwymuide
 
 Never deploy `billing-status` with `--no-verify-jwt`. That flag overrides `supabase/config.toml` (`verify_jwt = true`) and would leave the function public. The handler also checks the bearer with `auth.getUser` and requires `email_confirmed_at`. The web client sends the session access token and does not send an email. This function deploy does not change the database, so it does not need `supabase db push` or `supabase link`.
 
+`supabase/proposals/protect_profile_premium.sql` is a proposal, not a migration. `supabase db push` does not apply it. Applying it needs the Owner's yes.
+
 CORS echoes `Origin` only for `https://focusadvantage.io`, `https://www.focusadvantage.io`, `capacitor://localhost` (iOS; Capacitor resets `server.iosScheme: https` because WKWebView already handles https), and `https://localhost` (Android). `ios.scheme` `App` is the Xcode build scheme, not a URL origin, so `app://localhost` is not allowlisted. Set the Edge Function env var `ALLOW_DEV_ORIGINS` to the string `true` to also allow `http://localhost` and `http://localhost:3000`. It defaults off and is not set in this repo. Other origins get no `Access-Control-Allow-Origin` header. Responses include `Vary: Origin`.
 
 Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy `stripe-webhook` with **Verify JWT** off and `billing-status` with **Verify JWT** on.
