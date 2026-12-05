@@ -1,4 +1,5 @@
--- Unapplied. Account deletion does not call this function and keeps working
+-- Proposal only. This file is not under supabase/migrations, so db push does
+-- not apply it. Account deletion does not call this function and keeps working
 -- without it. The edge function purges the same rows itself.
 -- Idempotent: create or replace, then re-apply the grants.
 
@@ -45,6 +46,25 @@ begin
     where table_schema = 'public' and table_name = 'newsletter_signups' and column_name = 'email'
   ) then
     execute 'delete from public.newsletter_signups where lower(email) = $1' using e;
+  end if;
+
+  if to_regclass('public.email_queue') is not null and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'email_queue' and column_name = 'email'
+  ) then
+    execute 'delete from public.email_queue where lower(email) = $1' using e;
+  end if;
+  if to_regclass('public.email_logs') is not null and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'email_logs' and column_name = 'email'
+  ) then
+    execute 'delete from public.email_logs where lower(email) = $1' using e;
+  end if;
+  if to_regclass('public.users') is not null and exists (
+    select 1 from information_schema.columns
+    where table_schema = 'public' and table_name = 'users' and column_name = 'email'
+  ) then
+    execute 'delete from public.users where lower(email) = $1' using e;
   end if;
 
   if to_regclass('public.email_preferences') is not null then

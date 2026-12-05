@@ -123,9 +123,9 @@ In Xcode: set your Apple Developer team under **Signing & Capabilities**, pick a
 
 ## Stripe web billing (Premium)
 
-Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Quotemate Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
+Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Focus Advantage Stripe account. Success redirect: `https://focusadvantage.io/?billing=success`. The app polls `billing-status` after that return so Premium sticks once the webhook has written `billing_statuses`.
 
-`STRIPE_SECRET_KEY` used by `account-actions` must belong to the Focus Advantage Stripe account. It must not be a key from the shared QuoteMate / SubQuotes account. This README currently implies that shared account in the sentence above ("on the Quotemate Stripe account") and again under Stripe Dashboard webhook ("Quotemate / `acct` used by Payment Link `plink_1UCrhwIntRZlTVTNWoWvMfzy`"). Those describe the payment link and webhook that live on Quotemate today. Account deletion must use the Focus Advantage account so it cannot cancel another product's subscription on a shared customer. Set `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` to that account's price and product ids. If both are empty, deletion fails closed.
+`STRIPE_SECRET_KEY` and the webhook signing secret must come from the Focus Advantage Stripe account. Set `FA_STRIPE_PRICE_IDS` and `FA_STRIPE_PRODUCT_IDS` to that account's price and product ids. If both are empty, account deletion fails closed and does not cancel or purge.
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
 
@@ -160,7 +160,7 @@ Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the
 
 ### Stripe Dashboard webhook
 
-This repo does **not** register the endpoint. After deploy, in Stripe → Developers → Webhooks (Quotemate / `acct` used by Payment Link `plink_1UCrhwIntRZlTVTNWoWvMfzy`):
+This repo does **not** register the endpoint. After deploy, in the Focus Advantage Stripe account → Developers → Webhooks:
 
 1. Add endpoint URL `https://zsswidmafowdlwymuide.supabase.co/functions/v1/stripe-webhook`
 2. Events:

@@ -233,12 +233,42 @@ async function resolveEmail(
   return emailFromStripeCustomer(customerId);
 }
 
-async function profileExists(supabase: SupabaseClient, email: string): Promise<boolean> {
-  const { data, error } = await supabase.from('profiles').select('id').eq('email', email).limit(1);
-  if (error) {
-    throw new Error('profile lookup failed');
+function authUsersFrom(body: unknown): Array<{ email?: unknown }> {
+  if (Array.isArray(body)) {
+    return body as Array<{ email?: unknown }>;
   }
-  return Array.isArray(data) && data.length > 0;
+  const record = asRecord(body);
+  return Array.isArray(record?.users) ? record.users as Array<{ email?: unknown }> : [];
+}
+
+/** Service-role Auth admin lookup. Matches the email exactly; the filter itself is a substring. */
+async function authUserExists(email: string): Promise<boolean> {
+  const target = email.trim().toLowerCase();
+  const base = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
+  const key = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
+  for (let page = 1; page <= 5; page += 1) {
+    const response = await fetch(
+      `${base}/auth/v1/admin/users?filter=${encodeURIComponent(target)}&page=${page}&per_page=50`,
+      {
+        headers: {
+          Authorization: `Bearer ${key}`,
+          apikey: key,
+        },
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error('auth lookup failed');
+    }
+    const users = authUsersFrom(await response.json());
+    if (users.some((user) => typeof user.email === 'string' && user.email.trim().toLowerCase() === target)) {
+      return true;
+    }
+    if (users.length < 50) {
+      return false;
+    }
+  }
+  throw new Error('auth lookup failed');
 }
 
 async function upsertCustomer(supabase: SupabaseClient, email: string, fullName: string | null) {
@@ -323,8 +353,13 @@ async function upsertBilling(
     billingPayload.current_period_end = input.periodEnd;
   }
 
+  const hasAuth = await authUserExists(input.email);
+  if (!hasAuth) {
+    console.info('stripe billing write skipped', input.eventType);
+    return;
+  }
+
   if (isUpdateOnlySubscriptionEvent(input.eventType)) {
-    const hasAuth = await profileExists(supabase, input.email);
     const billingRow = await supabase.from('billing_statuses').select('email').eq('email', input.email).maybeSingle();
     if (billingRow.error) {
       throw new Error('billing lookup failed');

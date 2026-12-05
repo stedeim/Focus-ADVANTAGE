@@ -123,6 +123,11 @@ export async function purgeUserData(db: Db, input: PurgeInput): Promise<void> {
   }
   await requireDelete(await db.deleteEq('newsletter_signups', 'email', email), ['table', 'column']);
 
+  // Legacy tables. Delete by email only when that column exists; a missing table or column is skipped.
+  for (const table of ['email_queue', 'email_logs', 'users'] as const) {
+    await requireDelete(await db.deleteEq(table, 'email', email), ['table', 'column']);
+  }
+
   for (const table of OPTIONAL_USER_TABLES) {
     await requireDelete(await db.deleteEq(table, 'user_id', input.userId), ['table', 'column']);
   }

@@ -1,4 +1,6 @@
--- Optional save_preferences table. Do not apply this for account deletion.
+-- Proposal only. This file is not under supabase/migrations, so db push does
+-- not apply it. save_preferences uses the table when it exists, but account
+-- deletion does not. Do not apply this for account deletion.
 --
 -- Minimum viable delete needs no statement in this file. Live already has
 -- billing_statuses, customers, subscriptions, and newsletter_signups, and the
