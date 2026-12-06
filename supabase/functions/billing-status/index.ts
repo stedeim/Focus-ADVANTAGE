@@ -1,10 +1,11 @@
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { handleBillingRequest } from './handler.ts';
-import { billingLookupKey, corsHeadersFor, publicBillingStatus } from './http.ts';
+import { billingLookupKey, corsHeadersFor, identityFromAuthGetUser, publicBillingStatus } from './http.ts';
 
 // POST + OPTIONS only. verify_jwt is true in supabase/config.toml. This handler
-// still calls auth.getUser(token). A missing or invalid bearer, or a user
-// without email_confirmed_at, is 401 with { error: "Unauthorized" }.
+// still calls auth.getUser(token). A missing or invalid bearer, an AuthApiError
+// 401/403, no user, or a user without email_confirmed_at is 401. Any other
+// getUser failure is 500 with { error: "Failed to fetch billing status" }.
 // A caller-supplied email query or body field is 400 and is never looked up.
 // billing_statuses has no user-id column, so the key is the verified email.
 // Never deploy this function with --no-verify-jwt.
@@ -46,17 +47,7 @@ Deno.serve(async (request) => {
   try {
     const supabase = serviceClient();
     return await handleBillingRequest(request, {
-      verify: async (token) => {
-        const { data, error } = await supabase.auth.getUser(token);
-        if (error || !data.user) {
-          return null;
-        }
-        return {
-          id: data.user.id,
-          email: data.user.email ?? null,
-          emailConfirmedAt: data.user.email_confirmed_at ?? null,
-        };
-      },
+      verify: async (token) => identityFromAuthGetUser(await supabase.auth.getUser(token)),
       load: (user) => loadBillingStatus(supabase, user),
     });
   } catch (error) {

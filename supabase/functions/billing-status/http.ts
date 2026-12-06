@@ -113,6 +113,37 @@ export function billingLookupKey(user: { id: string; email: string }): { column:
   return { column: 'email', value: user.email };
 }
 
+type AuthUserLike = {
+  id: string;
+  email?: string | null;
+  email_confirmed_at?: string | null;
+};
+
+/** AuthApiError 401/403 or no user is a rejection. Any other getUser error is thrown. */
+export function identityFromAuthGetUser(result: {
+  data: { user: AuthUserLike | null } | null;
+  error: { name?: string; status?: number } | null;
+}): VerifiedIdentity | null {
+  const { error } = result;
+  if (error) {
+    if (error.name === 'AuthApiError' && (error.status === 401 || error.status === 403)) {
+      return null;
+    }
+    throw error;
+  }
+
+  const user = result.data?.user;
+  if (!user) {
+    return null;
+  }
+
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    emailConfirmedAt: user.email_confirmed_at ?? null,
+  };
+}
+
 export function publicBillingStatus(row: {
   premium_active?: unknown;
   current_period_end?: unknown;

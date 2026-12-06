@@ -4,6 +4,7 @@ import {
   PRODUCTION_ORIGINS,
   authenticate,
   billingLookupKey,
+  identityFromAuthGetUser,
   corsHeadersFor,
   devOriginsEnabled,
   hasSuppliedEmail,
@@ -108,6 +109,80 @@ Deno.test('authenticate requires a bearer token and the verified user email', as
     threw = error instanceof Error && error.message === 'auth down';
   }
   assert(threw, 'verifier failures propagate');
+});
+
+Deno.test('invalid token stays 401 and a transient getUser failure is 500', async () => {
+  assertEquals(
+    identityFromAuthGetUser({ data: { user: null }, error: { name: 'AuthApiError', status: 401 } }),
+    null,
+    'expired token',
+  );
+  assertEquals(
+    identityFromAuthGetUser({ data: { user: null }, error: { name: 'AuthApiError', status: 403 } }),
+    null,
+    'forbidden token',
+  );
+  assertEquals(
+    identityFromAuthGetUser({ data: { user: null }, error: null }),
+    null,
+    'no user',
+  );
+
+  const confirmed = identityFromAuthGetUser({
+    data: { user: { id: 'user-1', email: 'person@example.com', email_confirmed_at: CONFIRMED_AT } },
+    error: null,
+  });
+  assertEquals(confirmed?.emailConfirmedAt, CONFIRMED_AT, 'confirmed user passes through');
+
+  let rejected = false;
+  try {
+    identityFromAuthGetUser({ data: { user: null }, error: { name: 'AuthApiError', status: 500 } });
+  } catch (error) {
+    rejected = typeof error === 'object' && error !== null && 'status' in error && error.status === 500;
+  }
+  assert(rejected, 'auth 5xx is not a 401');
+
+  const loads: string[] = [];
+  const load = () => {
+    loads.push('called');
+    return Promise.resolve(publicBillingStatus({ premium_active: true }));
+  };
+
+  const invalid = await handleBillingRequest(
+    new Request('https://example.test/billing-status', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer bad-token' },
+      body: '{}',
+    }),
+    {
+      allowDevOrigins: false,
+      load,
+      verify: async () => identityFromAuthGetUser({
+        data: { user: null },
+        error: { name: 'AuthApiError', status: 401 },
+      }),
+    },
+  );
+  assertEquals(invalid.status, 401, 'invalid token status');
+  assertEquals(await invalid.json(), { error: 'Unauthorized' }, 'invalid token body');
+
+  const down = await handleBillingRequest(
+    new Request('https://example.test/billing-status', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer good-token' },
+      body: '{}',
+    }),
+    {
+      allowDevOrigins: false,
+      load,
+      verify: async () => {
+        throw new Error('network down');
+      },
+    },
+  );
+  assertEquals(down.status, 500, 'transient status');
+  assertEquals(await down.json(), { error: 'Failed to fetch billing status' }, 'generic 500 body');
+  assertEquals(loads, [], 'lookup skipped');
 });
 
 Deno.test('unconfirmed email is 401 and is not looked up', async () => {
