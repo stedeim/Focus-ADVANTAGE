@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import type { User } from '@supabase/supabase-js';
+import type { AuthChangeEvent, User } from '@supabase/supabase-js';
 import { getSupabaseClient, isSupabaseConfigured, signOutSupabase } from '../lib/supabaseClient';
 
 export function useSupabaseSession() {
   const [ready, setReady] = useState(!isSupabaseConfigured());
   const [user, setUser] = useState<User | null>(null);
+  const [authEvent, setAuthEvent] = useState<AuthChangeEvent | null>(null);
 
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -15,6 +16,9 @@ export function useSupabaseSession() {
 
     let cancelled = false;
 
+    // getSession is an initial restore, not a sign-out. A null session
+    // here (expired access token, offline, or 5xx on refresh) must not
+    // be reported as SIGNED_OUT; the refresh token may still be stored.
     supabase.auth
       .getSession()
       .then(({ data }) => {
@@ -33,8 +37,9 @@ export function useSupabaseSession() {
 
     const {
       data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
+    } = supabase.auth.onAuthStateChange((event, session) => {
       if (!cancelled) {
+        setAuthEvent(event);
         setUser(session?.user ?? null);
       }
     });
@@ -48,6 +53,7 @@ export function useSupabaseSession() {
   return {
     ready,
     user,
+    authEvent,
     configured: isSupabaseConfigured(),
     signOut: signOutSupabase,
   };

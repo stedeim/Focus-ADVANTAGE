@@ -12,7 +12,7 @@ import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
-import { fetchBillingStatus } from './services/billing';
+import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, shouldDropCacheOnAuthEvent, shouldDropCacheOnUserChange, type AppliedBillingStatus } from './services/billing';
 import { useSupabaseSession } from './hooks/useSupabaseSession';
 import { displayNameFromUser } from './lib/supabaseClient';
 import {
@@ -49,7 +49,7 @@ export default function App() {
 }
 
 function AppMain() {
-  const { ready: sessionReady, user: cloudUser, configured: supabaseConfigured, signOut } = useSupabaseSession();
+  const { ready: sessionReady, user: cloudUser, authEvent, configured: supabaseConfigured, signOut } = useSupabaseSession();
   const [activeTab, setActiveTab] = useState<TabId>('dashboard');
   const [onboarded, setOnboarded] = useState(() => readBoolean(STORAGE_KEYS.onboarded));
   const [authenticated, setAuthenticated] = useState(() => readBoolean(STORAGE_KEYS.guest));
@@ -66,6 +66,15 @@ function AppMain() {
   const [billingRefreshToken, setBillingRefreshToken] = useState(0);
   const [hydratedUserId, setHydratedUserId] = useState<string | null>(null);
   const hydrateRequest = useRef(0);
+  const hydrateUserId = useRef<string | null>(null);
+  const lastServerBilling = useRef<AppliedBillingStatus | null>(null);
+
+  const dropCachedPremium = () => {
+    clearCachedPremium((premium) => {
+      setIsPremium(premium);
+      writeBoolean(STORAGE_KEYS.premium, premium);
+    }, lastServerBilling);
+  };
 
   const cloudPending = Boolean(cloudUser && hydratedUserId !== cloudUser.id);
 
@@ -90,10 +99,19 @@ function AppMain() {
     }
 
     if (!cloudUser) {
-      setHydratedUserId(null);
-      const guest = readBoolean(STORAGE_KEYS.guest);
-      setIsGuest(guest);
-      setAuthenticated(guest);
+      // Drop the cache only on an explicit SIGNED_OUT event. A null
+      // INITIAL_SESSION, a transient null, or getSession() returning
+      // null after the access token has expired (offline or a 5xx)
+      // must not touch focus_premium, isPremium, or lastServerBilling.
+      if (shouldDropCacheOnAuthEvent(authEvent)) {
+        hydrateRequest.current += 1;
+        hydrateUserId.current = null;
+        setHydratedUserId(null);
+        dropCachedPremium();
+        const guest = readBoolean(STORAGE_KEYS.guest);
+        setIsGuest(guest);
+        setAuthenticated(guest);
+      }
       return;
     }
 
@@ -101,7 +119,18 @@ function AppMain() {
       return;
     }
 
+    const cachedOwnerId =
+      hydrateUserId.current ?? hydratedUserId ?? lastServerBilling.current?.userId ?? null;
+
+    // A confirmed different user id counts as a sign-out of the previous
+    // user. Drop the cache immediately and cancel the in-flight hydrate
+    // for the old user so its result cannot restore their Premium.
+    if (shouldDropCacheOnUserChange(cloudUser.id, cachedOwnerId)) {
+      dropCachedPremium();
+    }
+
     const requestId = ++hydrateRequest.current;
+    hydrateUserId.current = cloudUser.id;
     const user = cloudUser;
 
     const hydrate = async () => {
@@ -156,16 +185,21 @@ function AppMain() {
         writeString(STORAGE_KEYS.streak, String(profile.streak));
       }
 
-      if (profile?.premium_active) {
-        setIsPremium(true);
-        writeBoolean(STORAGE_KEYS.premium, true);
-      }
+      applyHydratedPremium(
+        profile?.premium_active,
+        lastServerBilling.current,
+        (premium) => {
+          setIsPremium(premium);
+          writeBoolean(STORAGE_KEYS.premium, premium);
+        },
+        user.id,
+      );
 
       setHydratedUserId(user.id);
     };
 
     void hydrate();
-  }, [cloudUser, hydratedUserId, sessionReady]);
+  }, [authEvent, cloudUser, hydratedUserId, sessionReady]);
 
   useEffect(() => {
     if (authenticated && userEmail) {
@@ -191,23 +225,29 @@ function AppMain() {
   }, [reviewNote]);
 
   useEffect(() => {
-    if (!authenticated || !userEmail || isGuest) {
+    if (!authenticated || isGuest || !cloudUser) {
       return;
     }
 
     let cancelled = false;
 
     const syncBillingStatus = async () => {
-      const serverPremium = await fetchBillingStatus(userEmail);
-      if (cancelled || serverPremium === null) {
+      const serverPremium = await fetchBillingStatus();
+      if (cancelled) {
         return;
       }
 
-      setIsPremium(serverPremium);
-      writeBoolean(STORAGE_KEYS.premium, serverPremium);
-
-      if (cloudUser) {
-        void saveProfile(cloudUser.id, { premium_active: serverPremium });
+      const recorded = applyFetchedBillingStatus(
+        serverPremium,
+        (premium) => {
+          setIsPremium(premium);
+          writeBoolean(STORAGE_KEYS.premium, premium);
+          void saveProfile(cloudUser.id, { premium_active: premium });
+        },
+        { userId: cloudUser.id },
+      );
+      if (recorded) {
+        lastServerBilling.current = recorded;
       }
     };
 
@@ -216,7 +256,7 @@ function AppMain() {
     return () => {
       cancelled = true;
     };
-  }, [authenticated, cloudUser, isGuest, userEmail, billingRefreshToken]);
+  }, [authenticated, cloudUser, isGuest, billingRefreshToken]);
 
   const handleOnboardingComplete = (answers: OnboardingAnswers) => {
     setOnboarded(true);
@@ -229,6 +269,10 @@ function AppMain() {
   };
 
   const handleGuestLogin = () => {
+    hydrateRequest.current += 1;
+    hydrateUserId.current = null;
+    setHydratedUserId(null);
+    dropCachedPremium();
     setAuthenticated(true);
     setIsGuest(true);
     setUserEmail(GUEST_USER.email);
@@ -240,6 +284,8 @@ function AppMain() {
 
   const handleSignOut = async () => {
     hydrateRequest.current += 1;
+    hydrateUserId.current = null;
+    dropCachedPremium();
     await signOut();
     setHydratedUserId(null);
     setAuthenticated(false);
