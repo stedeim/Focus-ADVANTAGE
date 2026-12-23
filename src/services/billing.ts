@@ -1,68 +1,50 @@
 import { getSupabaseClient } from '../lib/supabaseClient';
 
 export type BillingStatusResponse = {
-  email: string;
   premium_active: boolean;
-  stripe_customer_id?: string | null;
-  stripe_subscription_id?: string | null;
   current_period_end?: string | null;
 };
 
-const getSupabaseBaseUrl = () => import.meta.env.VITE_SUPABASE_URL?.trim().replace(/\/$/, '');
-const getSupabaseAnonKey = () => import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
-
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
-async function billingHeaders(): Promise<Record<string, string>> {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-  };
-  const anonKey = getSupabaseAnonKey();
-  if (anonKey) {
-    headers.apikey = anonKey;
-    headers.Authorization = `Bearer ${anonKey}`;
-  }
-
+/**
+ * POST billing-status with the signed-in session access token only.
+ * No email is sent. Null means "not a server grant": no session, 401/403,
+ * or any other failure. Callers keep the localStorage premium cache, which
+ * defaults to free when that flag was never set. This does not throw.
+ */
+export async function fetchBillingStatus(): Promise<boolean | null> {
   const supabase = getSupabaseClient();
-  if (supabase) {
-    const { data } = await supabase.auth.getSession();
-    const accessToken = data.session?.access_token;
-    if (accessToken) {
-      headers.Authorization = `Bearer ${accessToken}`;
-    }
-  }
-
-  return headers;
-}
-
-export async function fetchBillingStatus(email: string): Promise<boolean | null> {
-  const baseUrl = getSupabaseBaseUrl();
-  const normalizedEmail = email.trim().toLowerCase();
-
-  if (!baseUrl || !normalizedEmail) {
+  if (!supabase) {
     return null;
   }
 
   try {
-    const response = await fetch(`${baseUrl}/functions/v1/billing-status`, {
-      method: 'POST',
-      headers: await billingHeaders(),
-      body: JSON.stringify({ email: normalizedEmail }),
-    });
-
-    if (!response.ok) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+    if (!accessToken) {
       return null;
     }
 
-    const data = (await response.json()) as Partial<BillingStatusResponse> | undefined;
-    return Boolean(data?.premium_active);
+    const { data, error } = await supabase.functions.invoke('billing-status', {
+      method: 'POST',
+      body: {},
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    });
+
+    if (error || !data || typeof data !== 'object') {
+      return null;
+    }
+
+    return Boolean((data as Partial<BillingStatusResponse>).premium_active);
   } catch {
     return null;
   }
 }
 
 export async function pollBillingStatus(
-  email: string,
   options: { attempts?: number; delayMs?: number; signal?: { cancelled: boolean } } = {},
 ): Promise<boolean | null> {
   const attempts = options.attempts ?? 1;
@@ -74,7 +56,7 @@ export async function pollBillingStatus(
       return null;
     }
 
-    last = await fetchBillingStatus(email);
+    last = await fetchBillingStatus();
     if (last === true) {
       return true;
     }
