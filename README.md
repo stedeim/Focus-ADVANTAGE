@@ -63,6 +63,7 @@ Without the Supabase vars, the **signed-in** path shows a configure-Supabase mes
    - `supabase/migrations/20260906152400_profiles_and_focus_sessions.sql`
    - `supabase/migrations/20260909020000_account_deletion.sql`
    - `supabase/migrations/20260909021700_billing_rls_and_indexes.sql`
+   - `supabase/migrations/20261205184200_subscription_last_applied_event.sql`
 4. Deploy the account-deletion function (uses the project's built-in `SUPABASE_SERVICE_ROLE_KEY`; no extra secret):
    - `supabase functions deploy delete-account`
 
@@ -127,6 +128,8 @@ Web Premium is a Stripe Payment Link ($9.99 USD / month) on the Quotemate Stripe
 
 Signed-in checkout prefills the magic-link email. Guest checkout can still pay; Premium unlocks when that person signs in with the **same email Stripe charged**.
 
+`past_due` still counts as Premium. That is an owner decision and is intentionally unchanged: a failed renewal should not lock the product while Stripe retries the invoice.
+
 ### Edge Functions
 
 | Function | JWT | Role |
@@ -144,9 +147,11 @@ Webhook URL (exact):
 supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_... STRIPE_SECRET_KEY=sk_...
 ```
 
-`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. `STRIPE_SECRET_KEY` (or `STRIPE_API_KEY`) is used to look up customer email when a webhook payload does not include it.
+`SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided automatically. `STRIPE_SECRET_KEY` (or `STRIPE_API_KEY`) is required to re-fetch the subscription before applying `customer.subscription.*`, and to look up the customer email when the payload does not include one.
 
 ### Deploy
+
+Apply `supabase/migrations/20261205184200_subscription_last_applied_event.sql` before deploying `stripe-webhook`. The function writes `subscriptions.last_applied_event_created` and returns 500 (so Stripe retries) until that column exists.
 
 ```bash
 supabase db push
@@ -154,7 +159,7 @@ supabase functions deploy stripe-webhook --no-verify-jwt
 supabase functions deploy billing-status --no-verify-jwt
 ```
 
-Or paste `supabase/migrations/20260909021700_billing_rls_and_indexes.sql` in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
+Or paste the migrations in `supabase/migrations/` in order in the SQL editor, then deploy the two functions from the Dashboard with **Verify JWT** turned **off**.
 
 ### Stripe Dashboard webhook
 
