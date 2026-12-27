@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChevronRight, CheckCircle2, Target, BadgePercent, Lock } from 'lucide-react';
+import { PREMIUM_ON_SALE } from '../config/premium';
 
 interface DashboardProps {
   mission: string;
@@ -60,7 +61,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        {!isPremium && (
+        {PREMIUM_ON_SALE && !isPremium && (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1">
               <div className="flex items-center gap-2 text-gold text-[10px] font-bold uppercase tracking-widest">

@@ -10,6 +10,7 @@ import { Dashboard } from './components/Dashboard';
 import { Onboarding } from './components/Onboarding';
 import { Auth } from './components/Auth';
 import { Paywall } from './components/Paywall';
+import { PREMIUM_ON_SALE } from './config/premium';
 import { OnboardingAnswers } from './types/onboarding';
 import { updateLastLogin, trackFocusBlockCompletion } from './services/activityTracker';
 import { applyFetchedBillingStatus, applyHydratedPremium, clearCachedPremium, fetchBillingStatus, shouldDropCacheOnAuthEvent, shouldDropCacheOnUserChange, type AppliedBillingStatus } from './services/billing';
@@ -306,6 +307,10 @@ function AppMain() {
   };
 
   const openPaywall = () => {
+    if (!PREMIUM_ON_SALE) {
+      return;
+    }
+
     setPendingPaywall(false);
     setShowPaywall(true);
     setHasPromptedPaywall(true);
@@ -380,7 +385,7 @@ function AppMain() {
     return <Auth supabaseConfigured={supabaseConfigured} onGuestLogin={handleGuestLogin} />;
   }
 
-  if (showPaywall) {
+  if (PREMIUM_ON_SALE && showPaywall) {
     return <Paywall onUpgradeNow={handleUpgradeNow} onNotNow={handleNotNow} />;
   }
 
